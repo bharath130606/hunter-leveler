@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#060d18">
+  <title>Hunter System v0.1</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./titles.js" defer></script>
+  <script src="./logic.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="toolbar">
+      <div class="identity">
+        <span class="mark" aria-hidden="true"></span>
+        <div>
+          <h1>Hunter System</h1>
+          <p>10,000-Hour Skill Leveler</p>
+        </div>
+      </div>
+      <div class="toolbar-actions">
+        <button type="button" id="sound" aria-pressed="false">Sound Off</button>
+        <button type="button" id="backup">Sync / Backup</button>
+        <button type="button" id="add" class="primary">+ Add Skill</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel overall" aria-labelledby="overall-title" id="overall">
+        <div class="panel-heading">
+          <h2 id="overall-title">Overall Hunter</h2>
+          <span class="rank" data-field="rank"></span>
+        </div>
+        <dl class="overall-stats">
+          <div><dt>Overall Level</dt><dd class="level" data-field="level"></dd></div>
+          <div><dt>Current Title</dt><dd class="title" data-field="title"></dd></div>
+          <div><dt>Total Hours</dt><dd data-field="hours"></dd></div>
+        </dl>
+        <div class="xp">
+          <div class="xp-caption"><span>Current Level XP</span><span data-field="xp"></span></div>
+          <progress aria-label="Overall Hunter current level XP" max="2000" value="0"></progress>
+        </div>
+      </section>
+
+      <p id="status" class="feedback" role="status"></p>
+
+      <section class="skills" aria-labelledby="skills-title">
+        <h2 id="skills-title">Skills</h2>
+        <div class="skill-grid" id="skill-grid"></div>
+        <div class="panel empty" id="empty">
+          <h3>No skills yet</h3>
+          <p>Add a custom skill or load nine starter skills.</p>
+          <div class="actions">
+            <button type="button" id="empty-add" class="primary">+ Add Skill</button>
+            <button type="button" id="starter">Load Starter Skills</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <template id="skill-template">
+    <article class="panel skill">
+      <div class="panel-heading">
+        <h3 data-field="name" dir="auto"></h3>
+        <span class="rank" data-field="rank"></span>
+      </div>
+      <p class="title" data-field="title"></p>
+      <dl class="skill-stats">
+        <div><dt>Level</dt><dd class="level" data-field="level"></dd></div>
+        <div><dt>Total Hours</dt><dd data-field="hours"></dd></div>
+      </dl>
+      <div class="xp">
+        <div class="xp-caption"><span>Current Level XP</span><span data-field="xp"></span></div>
+        <progress aria-label="Current level XP" max="2000" value="0"></progress>
+      </div>
+      <div class="quick-log" aria-label="Quick log" role="group">
+        <button type="button" data-minutes="15">+15m</button>
+        <button type="button" data-minutes="30">+30m</button>
+        <button type="button" data-minutes="60">+1h</button>
+        <button type="button" data-action="custom">Custom</button>
+      </div>
+      <div class="skill-actions">
+        <button type="button" data-action="undo">Undo</button>
+        <button type="button" data-action="rename">Rename</button>
+        <button type="button" data-action="delete" class="danger">Delete</button>
+      </div>
+    </article>
+  </template>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-heading">
+      <h2 id="dialog-title"></h2>
+      <button type="button" id="close-dialog" class="close" aria-label="Close dialog">×</button>
+    </div>
+    <div id="dialog-body"></div>
+    <p id="dialog-status" class="feedback" role="status"></p>
+  </dialog>
+
+  <template id="form-template">
+    <form>
+      <label class="field"></label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button type="submit" class="primary"></button>
+      </div>
+    </form>
+  </template>
+
+  <template id="backup-template">
+    <div class="backup-actions">
+      <button type="button" id="copy-code">Copy Save Code</button>
+      <button type="button" id="paste-code">Paste Save Code</button>
+      <button type="button" id="export-json">Export JSON</button>
+      <button type="button" id="import-json">Import JSON</button>
+      <input type="file" id="save-file" accept=".json,application/json" hidden>
+    </div>
+  </template>
+</body>
+</html>
