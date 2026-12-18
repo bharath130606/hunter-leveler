@@ -11,6 +11,7 @@
     removeItem: (key) => window.localStorage.removeItem(key),
   };
   const ultraKey = 'hunter-system-ultra-compact';
+  const listMinutesKey = 'hunter-system-ultra-compact-minutes';
   const root = document.documentElement;
   const dialog = byId('dialog');
   const dialogBody = byId('dialog-body');
@@ -40,6 +41,12 @@
   let lastOverall;
   let lastPresets;
   let refreshRecords;
+  let listMinutes = System.defaultPresets[0];
+  try {
+    listMinutes = Hunter.parseMinutes(storage.getItem(listMinutesKey) ?? listMinutes);
+  } catch {
+    // A missing or unreadable device setting uses the default duration.
+  }
 
   function feedback(node, message = '', error = false, announceOnly = false) {
     node.textContent = message;
@@ -131,6 +138,23 @@
     byId('summary-name').parentElement.hidden = !collapsed;
   }
 
+  function setLogDuration(control, minutes) {
+    control.dataset.minutes = minutes;
+    control.textContent = '+' + (minutes % 60 === 0 ? compactDuration(minutes) : minutes + 'm');
+    control.setAttribute('aria-label', 'Log ' + minutes + (minutes === 1 ? ' minute' : ' minutes'));
+  }
+
+  function renderListButton(card) {
+    const control = card.querySelector('[data-action="custom"]');
+    if (grid.hasAttribute('data-ultra')) {
+      setLogDuration(control, listMinutes);
+    } else {
+      delete control.dataset.minutes;
+      control.textContent = 'Custom';
+      control.removeAttribute('aria-label');
+    }
+  }
+
   function render() {
     const { save, extra, coreInvalid } = state;
     const { theme, hunterName, volume, compact, collapsed, presets } = extra.preferences;
@@ -172,14 +196,12 @@
         card = byId('skill-template').content.firstElementChild.cloneNode(true);
         card.dataset.id = id;
         cards.set(id, card);
+        renderListButton(card);
       }
       if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] ?? null);
       if (newCard || lastPresets !== presets) {
         card.querySelectorAll('[data-preset]').forEach((control, index) => {
-          const minutes = presets[index];
-          control.dataset.minutes = minutes;
-          control.textContent = '+' + (minutes % 60 === 0 ? compactDuration(minutes) : minutes + 'm');
-          control.setAttribute('aria-label', 'Log ' + minutes + ' minutes');
+          setLogDuration(control, presets[index]);
         });
       }
       if (cardData.get(card) !== skill) {
@@ -397,6 +419,7 @@
   }
 
   async function log(skill, input, trigger) {
+    const fromCustom = !trigger.dataset.minutes;
     if (state.save.soundEnabled) audio.arm();
     const result = await commit((save, extra) => System.log(save, extra, skill.id, input, today));
     haptics.play(state.extra.preferences.haptics, result.reward);
@@ -405,7 +428,7 @@
     if (result.reward) {
       showReward(result.reward, skill.name, trigger);
     } else {
-      if (trigger.dataset.action === 'custom' && dialog.open && !dialog.classList.contains('reward')) dismiss();
+      if (fromCustom && dialog.open && !dialog.classList.contains('reward')) dismiss();
       void audio.play('xp');
     }
   }
@@ -762,6 +785,7 @@
           const enabled = !grid.hasAttribute('data-ultra');
           storage.setItem(ultraKey, String(enabled));
           grid.toggleAttribute('data-ultra', enabled);
+          cards.forEach(renderListButton);
         } else await preferences({ [key]: !state.extra.preferences[key] });
         update();
       }));
@@ -775,6 +799,27 @@
       update();
       modes.append(toggle);
     }
+    const listForm = el('form', 'target-form');
+    const listLabel = el('label', 'field', 'Ultra-Compact button minutes');
+    const listInput = el('input');
+    listInput.inputMode = 'numeric';
+    listInput.value = String(listMinutes);
+    const listSubmit = el('button', '', 'Set duration');
+    listSubmit.type = 'submit';
+    listLabel.append(listInput);
+    listForm.append(listLabel, listSubmit);
+    listForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      run(() => {
+        const minutes = Hunter.parseMinutes(listInput.value);
+        storage.setItem(listMinutesKey, String(minutes));
+        listMinutes = minutes;
+        listInput.value = String(minutes);
+        cards.forEach(renderListButton);
+        feedback(dialogStatus, 'List button duration saved.');
+      });
+    });
+    modes.append(listForm);
 
     const fx = el('details', 'settings-block drawer');
     fx.open = fxOpen;
@@ -899,7 +944,7 @@
 
     const full = el('section', 'backup-block');
     const fullActions = el('div', 'choice-row');
-    const fullExport = button('Export full backup', () => run(() => exportJson('hunter-system-v1.0.2-backup.json', System.exportBackup(state.save, state.extra))));
+    const fullExport = button('Export full backup', () => run(() => exportJson('hunter-system-v1.0.3-backup.json', System.exportBackup(state.save, state.extra))));
     const file = el('input');
     file.type = 'file';
     file.accept = '.json,application/json';
@@ -959,7 +1004,8 @@
     await commit((save, extra) => ({
       save: Hunter.starterSkills.reduce((next, name) => Hunter.addSkill(next, newSkillId(), name), save), extra,
     }));
-    grid.querySelector('[data-minutes]').focus({ preventScroll: true });
+    const firstLog = grid.hasAttribute('data-ultra') ? '[data-action="custom"]' : '[data-minutes]';
+    grid.querySelector(firstLog).focus({ preventScroll: true });
   }));
 
   window.addEventListener('storage', ({ key }) => {
