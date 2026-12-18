@@ -1,0 +1,287 @@
+'use strict';
+
+const HunterViews = (() => {
+  const number = new Intl.NumberFormat('en-US');
+  const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+  const svgNamespace = 'http://www.w3.org/2000/svg';
+  const rewardNames = {
+    level: 'LEVEL UP!',
+    rank: 'RANK UP!',
+    title: 'NEW TITLE UNLOCKED!',
+    daily: 'DAILY QUEST COMPLETE!',
+    milestone: 'MILESTONE REACHED!',
+  };
+  const rewardLabels = { level: 'Level', rank: 'Rank', title: 'Title', daily: 'Today', milestone: 'Practice' };
+
+  function el(tag, className = '', text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function button(text, handler, className = '') {
+    const node = el('button', className, text);
+    node.type = 'button';
+    node.addEventListener('click', handler);
+    return node;
+  }
+
+  function svg(tag, attributes) {
+    const node = document.createElementNS(svgNamespace, tag);
+    for (const [attribute, value] of Object.entries(attributes)) node.setAttribute(attribute, value);
+    return node;
+  }
+
+  function icon(name) {
+    const graphic = svg('svg', { class: 'icon', 'aria-hidden': 'true' });
+    graphic.append(svg('use', { href: '#' + name + '-icon' }));
+    return graphic;
+  }
+
+  function hours(total) {
+    const minutes = BigInt(total);
+    const rest = minutes % 60n;
+    return number.format(minutes / 60n) + ' h' + (rest ? ' ' + rest + ' m' : '');
+  }
+
+  function remaining(total) {
+    const minutes = BigInt(total);
+    return minutes < 60n ? number.format(minutes) + ' m' : hours(minutes);
+  }
+
+  function dateText(date, withYear = false) {
+    return (withYear ? fullDate : shortDate).format(new Date(date + 'T00:00:00Z'));
+  }
+
+  function field(panel, key, value) {
+    const node = panel.querySelector('[data-field="' + key + '"]');
+    if (node.textContent !== String(value)) node.textContent = value;
+  }
+
+  function meter(node, value, max, description) {
+    node.setAttribute('aria-valuemax', max);
+    node.setAttribute('aria-valuenow', value);
+    node.setAttribute('aria-valuetext', description);
+    node.style.setProperty('--fill', Number(value) / Number(max));
+  }
+
+  function awakening(total) {
+    const next = HunterSystem.nextAwakening(total);
+    if (!next) return 'All listed awakenings reached';
+    const label = next.rank ?? next.title ?? number.format(next.hours) + ' h milestone';
+    return remaining(next.remaining) + ' to ' + label;
+  }
+
+  function renderProgress(panel, minutes) {
+    const progress = Hunter.progress(minutes);
+    const index = Hunter.ranks.findIndex(([, name]) => name === progress.rank);
+    const rankId = HunterSystem.rankIds[index];
+    const xp = number.format(progress.xpIntoLevel) + ' / ' + number.format(Hunter.XP_PER_LEVEL) + ' XP';
+    const level = number.format(progress.level);
+    panel.dataset.rank = rankId;
+    panel.toggleAttribute('data-wide-level', level.length > 4);
+    panel.querySelector('.crest-ref').setAttribute('href', './crests.svg#' + rankId);
+    field(panel, 'rank', progress.rank);
+    field(panel, 'title', progress.title);
+    field(panel, 'level', level);
+    field(panel, 'hours', hours(minutes));
+    field(panel, 'xp', xp);
+    field(panel, 'next', awakening(minutes));
+    meter(panel.querySelector('.xp .meter'), progress.xpIntoLevel, Hunter.XP_PER_LEVEL, xp);
+  }
+
+  function codex(save, initialId = '') {
+    const view = el('div');
+    const picker = el('label', 'field', 'View progression for');
+    const select = el('select');
+    const overall = el('option', '', 'Overall Hunter');
+    overall.value = '';
+    select.append(overall);
+    for (const skill of save.skills) {
+      const option = el('option', '', skill.name);
+      option.value = skill.id;
+      select.append(option);
+    }
+    select.value = initialId;
+    picker.append(select);
+    const content = el('div');
+    view.append(picker, content);
+
+    function render() {
+      const skill = save.skills.find(({ id }) => id === select.value);
+      const minutes = skill ? BigInt(skill.totalMinutes) : Hunter.overallMinutes(save);
+      const { title, rank } = Hunter.progress(minutes);
+      const { titleIndex, rankIndex, nextTitle, nextRank } = HunterSystem.roadmap(minutes);
+      const summary = el('div', 'codex-overview');
+      const titlesPanel = el('div');
+      const ranksPanel = el('div');
+      titlesPanel.append(
+        el('h3', '', 'Current title'),
+        el('p', '', title),
+        el('p', 'view-detail', (titleIndex + 1) + ' / ' + HunterSystem.titleCount + ' unlocked'),
+        el('p', 'view-detail', nextTitle
+          ? 'Next: ' + nextTitle.title + ' · ' + remaining(nextTitle.minutes - minutes) + ' remaining'
+          : 'All titles unlocked'),
+      );
+      ranksPanel.append(
+        el('h3', '', 'Current rank'),
+        el('p', '', rank),
+        el('p', 'view-detail', nextRank
+          ? 'Next: ' + nextRank.rank + ' · ' + remaining(nextRank.minutes - minutes) + ' remaining'
+          : 'Highest rank reached'),
+      );
+      summary.append(titlesPanel, ranksPanel);
+
+      const rankList = el('ol', 'rank-list');
+      Hunter.ranks.forEach(([threshold, name], index) => {
+        const row = el('li');
+        row.dataset.rank = HunterSystem.rankIds[index];
+        row.append(el('span', 'rank', name), el('small', '', hours(threshold) + (index === rankIndex ? ' · Current' : '')));
+        if (index === rankIndex) row.setAttribute('aria-current', 'true');
+        rankList.append(row);
+      });
+      const drawer = el('details', 'drawer');
+      drawer.append(el('summary', '', 'Browse all titles'));
+      const titleList = el('ol', 'codex-list');
+      titleList.tabIndex = 0;
+      titleList.setAttribute('aria-label', 'All Hunter titles');
+      let activeRow;
+      for (let index = 0; index < HunterSystem.titleCount; index++) {
+        const entry = HunterSystem.titleAt(index);
+        const row = el('li');
+        const state = index === titleIndex ? 'Current' : index < titleIndex ? 'Unlocked' : 'Locked';
+        row.append(el('span', '', (index + 1) + '. ' + entry.title),
+          el('small', '', 'Lv. ' + number.format(entry.level) + ' · ' + state));
+        if (index === titleIndex) {
+          row.setAttribute('aria-current', 'true');
+          activeRow = row;
+        }
+        titleList.append(row);
+      }
+      drawer.append(titleList);
+      drawer.addEventListener('toggle', () => {
+        if (drawer.open) titleList.scrollTop += activeRow.getBoundingClientRect().top - titleList.getBoundingClientRect().top;
+      });
+      content.replaceChildren(summary, el('h3', '', 'Rank Roadmap'), rankList, drawer);
+    }
+
+    select.addEventListener('change', render);
+    render();
+    return view;
+  }
+
+  function records(extra, today) {
+    const profile = HunterSystem.records(extra, today);
+    const list = el('dl', 'record-list');
+    const days = (count) => number.format(count) + (count === 1 ? ' day' : ' days');
+    for (const [label, value, date] of [
+      ['Current streak', days(profile.current)], ['Longest streak', days(profile.longest)],
+      ['Active days', days(profile.active)], ['Best practice day', profile.best ? hours(profile.best.minutes) : 'No activity', profile.best?.date],
+    ]) {
+      const row = el('div');
+      const detail = el('dd', '', value);
+      if (date) {
+        const time = el('time', '', dateText(date, true));
+        time.dateTime = date;
+        detail.append(time);
+      }
+      row.append(el('dt', '', label), detail);
+      list.append(row);
+    }
+    const view = el('div');
+    view.append(el('p', 'view-detail', 'Records use practice logged with daily tracking. Each day follows your local calendar.'), list);
+    return view;
+  }
+
+  function radar(top) {
+    const graph = svg('svg', {
+      viewBox: '0 0 280 250', class: 'mastery-plot', role: 'img',
+      'aria-label': 'Radar chart for the ' + top.length + ' most practiced skills, scaled to the largest total',
+    });
+    const point = (index, radius) => {
+      const angle = index * Math.PI * 2 / top.length - Math.PI / 2;
+      return [140 + radius * Math.cos(angle), 125 + radius * Math.sin(angle)];
+    };
+    const polygon = (radius) => top.map((_, index) => point(index, radius).join(',')).join(' ');
+    for (const radius of [22, 44, 66, 88]) {
+      graph.append(svg('polygon', { points: polygon(radius), fill: 'none', stroke: 'var(--strong-line)', 'stroke-opacity': '.66' }));
+    }
+    top.forEach((_, index) => {
+      const [x, y] = point(index, 88);
+      graph.append(svg('line', { x1: '140', y1: '125', x2: x, y2: y, stroke: 'var(--line)' }));
+    });
+    const values = top.map((skill, index) => point(index, 88 * skill.totalMinutes / top[0].totalMinutes));
+    graph.append(svg('polygon', {
+      points: values.map((value) => value.join(',')).join(' '), fill: 'currentColor',
+      'fill-opacity': '.27', stroke: 'currentColor', 'stroke-width': '1.4',
+    }));
+    values.forEach(([x, y], index) => {
+      const [labelX, labelY] = point(index, 109);
+      const label = svg('text', { x: labelX, y: labelY, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+      label.textContent = index + 1;
+      graph.append(svg('circle', { cx: x, cy: y, r: '3', fill: 'currentColor' }), label);
+    });
+    return graph;
+  }
+
+  function mastery(save) {
+    const view = el('div');
+    const total = Hunter.overallMinutes(save);
+    const skills = [...save.skills].sort((a, b) => b.totalMinutes - a.totalMinutes);
+    const practiced = skills.filter(({ totalMinutes }) => totalMinutes > 0);
+    const top = practiced.slice(0, 6);
+    view.append(el('p', 'view-detail', 'Practice distribution by logged time. Hours describe practice, while expertise depends on what you can do.'));
+    if (top.length >= 3) {
+      view.append(radar(top), el('p', 'view-detail mastery-legend', 'The chart shows up to six skills. The outer ring matches the highest practice total.'));
+    }
+    if (!total) view.append(el('p', 'view-detail mastery-legend', 'Log practice to build your breakdown.'));
+    const list = el('ol', 'mastery-list');
+    skills.forEach((skill, index) => {
+      const minutes = BigInt(skill.totalMinutes);
+      const tenths = total ? (minutes * 1000n + total / 2n) / total : 0n;
+      const percent = tenths === 0n && minutes > 0n ? '<0.1%' : String(Number(tenths) / 10) + '%';
+      const row = el('li');
+      const name = el('span', '', (index + 1) + '. ' + skill.name);
+      name.dir = 'auto';
+      row.append(name, el('span', 'mastery-value', hours(minutes) + ' · ' + percent));
+      if (top.length < 3 && total > 0n) {
+        const rail = el('span', 'meter');
+        rail.setAttribute('aria-hidden', 'true');
+        rail.style.setProperty('--fill', Number(minutes * 100000n / total) / 100000);
+        rail.append(el('span', 'meter-fill'));
+        row.append(rail);
+      }
+      list.append(row);
+    });
+    view.append(list);
+    return view;
+  }
+
+  function rewardContent(reward, skillName) {
+    const content = el('div', 'rewards');
+    const targets = { skill: skillName, overall: 'Overall Hunter', daily: 'Daily Quest' };
+    for (const [target, name] of Object.entries(targets)) {
+      const events = reward.events.filter((event) => event.target === target);
+      if (!events.length) continue;
+      const section = el('section', 'reward-target');
+      const heading = el('h3', '', name);
+      heading.dir = 'auto';
+      section.append(heading);
+      for (const event of events) {
+        const { kind, from, to } = event;
+        const line = el('p');
+        const format = kind === 'daily' || kind === 'milestone' ? hours : kind === 'level' ? number.format : String;
+        line.append(el('strong', '', rewardLabels[kind]), format(from) + ' → ' + format(to));
+        if (kind === 'daily') line.append(' · ' + hours(event.goal) + ' target');
+        if (kind === 'milestone') line.append(' · ' + number.format(event.hours) + ' h milestone');
+        section.append(line);
+      }
+      content.append(section);
+    }
+    return content;
+  }
+
+  return { el, button, icon, number, hours, remaining, dateText, field, meter, renderProgress, codex, records, mastery, rewardNames, rewardContent };
+})();

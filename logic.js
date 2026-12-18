@@ -3,7 +3,7 @@
 const Hunter = ((titles) => {
   const VERSION = 1;
   const XP_PER_LEVEL = 2000;
-  const ranks = [
+  const ranks = Object.freeze([
     [0n, 'E-Rank'],
     [1500n, 'D-Rank'],
     [6000n, 'C-Rank'],
@@ -11,7 +11,7 @@ const Hunter = ((titles) => {
     [120000n, 'A-Rank'],
     [300000n, 'S-Rank'],
     [600000n, 'National / Monarch'],
-  ];
+  ].map(Object.freeze));
   const starterSkills = Object.freeze([
     'DSA', 'Aptitude', 'Communication', 'Typing', 'Science', 'Reasoning', 'Fullstack', 'AI', 'Vibe Coding',
   ]);
@@ -182,8 +182,8 @@ const Hunter = ((titles) => {
   }
 
   return {
-    XP_PER_LEVEL, starterSkills, progress, overallMinutes, emptySave, parseMinutes, addSkill,
-    renameSkill, deleteSkill, undoLog, logMinutes, exportJson, importJson, encodeSave, decodeSave,
+    XP_PER_LEVEL, ranks, starterSkills, progress, overallMinutes, emptySave, parseMinutes, addSkill,
+    renameSkill, deleteSkill, undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
   };
 })(typeof module === 'undefined' ? HUNTER_TITLES : require('./titles.js'));
 
