@@ -94,11 +94,11 @@ const HunterViews = (() => {
     return remaining(next.remaining) + ' to ' + label;
   }
 
-  function renderProgress(panel, minutes) {
-    const progress = Hunter.progress(minutes);
+  function renderProgress(panel, minutes, xpPerLevel = Hunter.XP_PER_LEVEL) {
+    const progress = Hunter.progress(minutes, xpPerLevel);
     const index = Hunter.ranks.findIndex(([, name]) => name === progress.rank);
     const rankId = HunterSystem.rankIds[index];
-    const xp = number.format(progress.xpIntoLevel) + ' / ' + number.format(Hunter.XP_PER_LEVEL) + ' XP';
+    const xp = number.format(progress.xpIntoLevel) + ' / ' + number.format(xpPerLevel) + ' XP';
     const level = number.format(progress.level);
     panel.dataset.rank = rankId;
     panel.toggleAttribute('data-wide-level', level.length > 4);
@@ -109,7 +109,7 @@ const HunterViews = (() => {
     field(panel, 'hours', hours(minutes));
     field(panel, 'xp', xp);
     field(panel, 'next', awakening(minutes));
-    meter(panel.querySelector('.xp .meter'), progress.xpIntoLevel, Hunter.XP_PER_LEVEL, xp);
+    meter(panel.querySelector('.xp .meter'), progress.xpIntoLevel, xpPerLevel, xp);
   }
 
   function codex(save, initialId = '') {
@@ -172,8 +172,8 @@ const HunterViews = (() => {
         const entry = HunterSystem.titleAt(index);
         const row = el('li');
         const state = index === titleIndex ? 'Current' : index < titleIndex ? 'Unlocked' : 'Locked';
-        row.append(el('span', '', (index + 1) + '. ' + entry.title),
-          el('small', '', 'Lv. ' + number.format(entry.level) + ' · ' + state));
+        const threshold = skill ? 'Lv. ' + number.format(entry.level) : remaining(entry.minutes) + ' practice';
+        row.append(el('span', '', (index + 1) + '. ' + entry.title), el('small', '', threshold + ' · ' + state));
         if (index === titleIndex) {
           row.setAttribute('aria-current', 'true');
           activeRow = row;
