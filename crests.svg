@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <g id="orbit" fill="none" stroke="currentColor">
+      <circle cx="64" cy="64" r="53" stroke-opacity=".36" stroke-width=".85"/>
+      <circle cx="64" cy="64" r="47" stroke-opacity=".45" stroke-width=".75" stroke-dasharray="1 6"/>
+      <path d="M50 5h28m45 45v28m-73 45h28M5 50v28M30 12 12 30m86-18 18 18m0 68-18 18m-68 0L12 98" opacity=".62"/>
+      <path d="M64 2v15m0 94v15M2 64h15m94 0h15M28 28l7 7m58 58 7 7m0-72-7 7M35 93l-7 7" stroke-opacity=".45"/>
+      <path d="m64 20 38 22v44l-38 22-38-22V42z" stroke-opacity=".37" stroke-width=".8"/>
+      <path d="M64 11v6m0 94v6M11 64h6m94 0h6" stroke-width="2"/>
+    </g>
+    <g id="shard" fill="none" stroke="currentColor" stroke-linejoin="round">
+      <path d="M64 24l22 42-22 38-22-38z" fill="currentColor" fill-opacity=".08" stroke-width="2"/>
+      <path d="M64 24v80M42 66l22-11 22 11-22 12z" stroke-width="1.3"/>
+      <path d="m64 44 12 22-12 20-12-20z" fill="currentColor" fill-opacity=".2" stroke-width=".8"/>
+      <path d="m64 55 6 11-6 12-6-12z" fill="currentColor" stroke="none"/>
+    </g>
+  </defs>
+  <symbol id="e" viewBox="0 0 128 128">
+    <use href="#orbit"/>
+    <use href="#shard"/>
+    <path d="m33 53-7 11 7 11m62-22 7 11-7 11" fill="none" stroke="currentColor" stroke-opacity=".72"/>
+  </symbol>
+  <symbol id="d" viewBox="0 0 128 128">
+    <use href="#orbit"/>
+    <path d="m28 43 15 12 10 37-22-16zm72 0L85 55 75 92l22-16z" fill="currentColor" fill-opacity=".15" stroke="currentColor" stroke-width="1.5"/>
+    <use href="#shard"/>
+  </symbol>
+  <symbol id="c" viewBox="0 0 128 128">
+    <use href="#orbit"/>
+    <path d="m52 34-18 8-11 25 14-3-7 20 22-15m24-35 18 8 11 25-14-3 7 20-22-15" fill="none" stroke="currentColor" stroke-width="2"/>
+    <use href="#shard"/>
+  </symbol>
+  <symbol id="b" viewBox="0 0 128 128">
+    <use href="#orbit"/>
+    <path d="m64 33 38 31-38 31-38-31zM19 59l5 5-5 5m90-10-5 5 5 5M50 25h28M50 103h28" fill="currentColor" fill-opacity=".13" stroke="currentColor" stroke-width="1.5"/>
+    <use href="#shard"/>
+  </symbol>
+  <symbol id="a" viewBox="0 0 128 128">
+    <use href="#orbit"/>
+    <path d="m23 34 29 15h24l29-15-10 30 10 30-29-15H52L23 94l10-30z" fill="currentColor" fill-opacity=".17" stroke="currentColor" stroke-width="1.5"/>
+    <path d="M33 64h62M23 34l29 22m53-22L76 56m29 38L76 72M23 94l29-22" stroke="currentColor" fill="none"/>
+    <use href="#shard"/>
+  </symbol>
+  <symbol id="s" viewBox="0 0 128 128">
+    <use href="#orbit"/>
+    <path d="m64 17 9 23 23-8-8 23 23 9-23 9 8 23-23-8-9 23-9-23-23 8 8-23-23-9 23-9-8-23 23 8z" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="1.7"/>
+    <circle cx="64" cy="64" r="30" stroke="currentColor" fill="none" stroke-dasharray="2 4"/>
+    <use href="#shard"/>
+  </symbol>
+  <symbol id="monarch" viewBox="0 0 128 128">
+    <use href="#orbit"/>
+    <path d="m15 39 31 15 18-31 18 31 31-15-12 36-15 5-22 25-22-25-15-5z" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="2"/>
+    <path d="m15 39 24 28-12 8m86-36L89 67l12 8M40 41l-3-13 12 7m39 6 3-13-12 7M53 105l11 11 11-11" stroke="currentColor" fill="none"/>
+    <use href="#shard"/>
+    <path d="m64 55 6 11-6 12-6-12z" fill="#fff"/>
+  </symbol>
+</svg>
