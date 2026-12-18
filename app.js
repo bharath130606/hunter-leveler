@@ -10,12 +10,14 @@
     setItem: (key, value) => window.localStorage.setItem(key, value),
     removeItem: (key) => window.localStorage.removeItem(key),
   };
+  const ultraKey = 'hunter-system-ultra-compact';
   const root = document.documentElement;
   const dialog = byId('dialog');
   const dialogBody = byId('dialog-body');
   const dialogStatus = byId('dialog-status');
   const status = byId('status');
   const grid = byId('skill-grid');
+  try { grid.toggleAttribute('data-ultra', storage.getItem(ultraKey) === 'true'); } catch { /* The default list still works. */ }
   const overall = byId('overall');
   const crestImage = byId('custom-emblem');
   const cards = new Map();
@@ -140,7 +142,7 @@
     grid.toggleAttribute('data-compact', compact);
     const minutes = Hunter.overallMinutes(save);
     if (minutes !== lastOverall) {
-      renderProgress(overall, minutes);
+      renderProgress(overall, minutes, Hunter.OVERALL_XP_PER_LEVEL);
       lastOverall = minutes;
     }
     renderStatus(collapsed, hunterName);
@@ -182,6 +184,7 @@
       }
       if (cardData.get(card) !== skill) {
         field(card, 'name', name);
+        card.querySelector('[data-field="name"]').title = name;
         card.setAttribute('aria-label', name);
         card.querySelector('[data-action="manage"]').setAttribute('aria-label', 'Manage ' + name);
         renderProgress(card, totalMinutes);
@@ -372,16 +375,16 @@
   }
 
   function logEffect(card, delta, trigger) {
-    if (!card || !card.animate || reduceMotion.matches) return;
+    if (!card || !card.animate || reduceMotion.matches || grid.hasAttribute('data-ultra')) return;
     const pop = card.querySelector('.xp-float');
     for (const animation of pop.getAnimations()) animation.cancel();
     pop.textContent = '+' + number.format(delta) + ' XP';
     pop.hidden = false;
     const animation = pop.animate([
-      { opacity: .2, transform: 'translateY(7px)' },
+      { opacity: .2, transform: 'translateY(1px)' },
       { opacity: 1, transform: 'translateY(0)', offset: .18 },
-      { opacity: 1, transform: 'translateY(-3px)', offset: .65 },
-      { opacity: 0, transform: 'translateY(-7px)' },
+      { opacity: 1, transform: 'translateY(-2px)', offset: .65 },
+      { opacity: 0, transform: 'translateY(-4px)' },
     ], { duration: 810, easing: 'ease-out' });
     animation.onfinish = () => {
       if (pop.getAnimations().every((active) => active === animation)) pop.hidden = true;
@@ -750,16 +753,20 @@
 
     const modes = el('div', 'settings-block choice-row mode-settings');
     for (const [key, label, available] of [
-      ['compact', 'Compact Cards', true], ['haptics', 'Haptic Feedback', haptics.supported],
+      ['compact', 'Compact Cards', true], ['ultra', 'Ultra-Compact List', true], ['haptics', 'Haptic Feedback', haptics.supported],
     ]) {
       const stateLabel = el('span');
       stateLabel.setAttribute('aria-hidden', String(available));
       const toggle = button(label, () => run(async () => {
-        await preferences({ [key]: !state.extra.preferences[key] });
+        if (key === 'ultra') {
+          const enabled = !grid.hasAttribute('data-ultra');
+          storage.setItem(ultraKey, String(enabled));
+          grid.toggleAttribute('data-ultra', enabled);
+        } else await preferences({ [key]: !state.extra.preferences[key] });
         update();
       }));
       function update() {
-        const enabled = available && state.extra.preferences[key];
+        const enabled = key === 'ultra' ? grid.hasAttribute('data-ultra') : available && state.extra.preferences[key];
         toggle.setAttribute('aria-pressed', String(enabled));
         stateLabel.textContent = available ? enabled ? 'On' : 'Off' : 'Unavailable';
       }
@@ -892,7 +899,7 @@
 
     const full = el('section', 'backup-block');
     const fullActions = el('div', 'choice-row');
-    const fullExport = button('Export full backup', () => run(() => exportJson('hunter-system-v1.0.1-backup.json', System.exportBackup(state.save, state.extra))));
+    const fullExport = button('Export full backup', () => run(() => exportJson('hunter-system-v1.0.2-backup.json', System.exportBackup(state.save, state.extra))));
     const file = el('input');
     file.type = 'file';
     file.accept = '.json,application/json';

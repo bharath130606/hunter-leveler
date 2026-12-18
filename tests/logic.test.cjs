@@ -110,24 +110,47 @@ test('a single log collects simultaneous skill and overall level, rank and title
   let result = Hunter.logMinutes(withSkill(), 'one', 15);
   assert.deepEqual(result.upgrades, []);
   const cases = [
-    [599999, [['level', 5000n, 5001n], ['rank', 'S-Rank', 'National / Monarch']]],
-    [2879, [['level', 24n, 25n], ['title', 'Unawakened', 'First Awakening']]],
+    [599999, [
+      ['skill', 'level', 5000n, 5001n], ['skill', 'rank', 'S-Rank', 'National / Monarch'],
+      ['overall', 'level', 1000n, 1001n], ['overall', 'rank', 'S-Rank', 'National / Monarch'],
+    ]],
+    [2879, [
+      ['skill', 'level', 24n, 25n], ['skill', 'title', 'Unawakened', 'First Awakening'],
+      ['overall', 'title', 'Unawakened', 'First Awakening'],
+    ]],
   ];
   for (const [before, changes] of cases) {
     const save = withSkill();
     save.skills[0].totalMinutes = before;
     result = Hunter.logMinutes(save, 'one', 1);
-    assert.deepEqual(result.upgrades, ['skill', 'overall'].flatMap((target) =>
-      changes.map(([kind, from, to]) => ({ kind, target, from, to }))));
+    assert.deepEqual(result.upgrades, changes.map(([target, kind, from, to]) => ({ kind, target, from, to })));
   }
 });
 
 test('an upgrade can affect Overall Hunter alone', () => {
-  let save = Hunter.addSkill(withSkill(), 'two', 'DSA');
-  save = Hunter.logMinutes(save, 'one', 60).save;
-  assert.deepEqual(Hunter.logMinutes(save, 'two', 60).upgrades, [
+  const save = Hunter.addSkill(withSkill(), 'two', 'DSA');
+  save.skills[0].totalMinutes = 300;
+  save.skills[1].totalMinutes = 299;
+  assert.deepEqual(Hunter.logMinutes(save, 'two', 1).upgrades, [
     { kind: 'level', target: 'overall', from: 1n, to: 2n },
   ]);
+});
+
+test('Overall Hunter rolls over at 10,000 earned XP while skills roll over at 2,000', () => {
+  assert.equal(Hunter.OVERALL_XP_PER_LEVEL, 10000);
+  const before = Hunter.progress(599n, Hunter.OVERALL_XP_PER_LEVEL);
+  assert.equal(before.xpIntoLevel, 9983);
+  assert.equal(before.level, 1n);
+  const after = Hunter.progress(600n, Hunter.OVERALL_XP_PER_LEVEL);
+  assert.equal(after.level, 2n);
+  assert.equal(after.xpIntoLevel, 0);
+  assert.equal(after.xp, 10000n);
+  assert.equal(Hunter.progress(600n).level, 6n);
+  assert.equal(Hunter.progress(600n).xp, after.xp);
+  const overallTitle = Hunter.progress(2880n, Hunter.OVERALL_XP_PER_LEVEL);
+  assert.equal(overallTitle.level, 5n);
+  assert.equal(overallTitle.title, 'First Awakening');
+  assert.equal(Hunter.progress(1500n, Hunter.OVERALL_XP_PER_LEVEL).rank, 'D-Rank');
 });
 
 test('custom minutes accept whole numbers from 1 to 120 only', () => {

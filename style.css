@@ -355,20 +355,20 @@ button.danger { color: var(--danger); }
   transform-origin: left;
   transition: transform 330ms cubic-bezier(.19, .87, .38, 1);
 }
-.xp-float-slot { flex: 1 1 auto; position: relative; min-width: 0; }
 .xp-float {
   position: absolute;
-  inset: 50% auto auto 50%;
-  translate: -50% -50%;
+  inset: -.2rem 0 auto auto;
+  translate: 0 -100%;
   pointer-events: none;
   z-index: 1;
   width: max-content;
   max-width: 100%;
-  padding: .18rem .42rem;
+  padding: .12rem .36rem;
   color: var(--accent);
   background: var(--surface);
   border: 1px solid var(--strong-line);
-  font: 400 .9rem/1.25 var(--mono);
+  font: 400 .86rem/1.13 var(--mono);
+  white-space: nowrap;
   text-shadow: 0 0 12px var(--accent);
 }
 
@@ -467,6 +467,7 @@ button.danger { color: var(--danger); }
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--aura) 47%, transparent));
 }
 .skill .stats { margin: auto 0 .85rem; padding-top: .9rem; }
+.skill .practice-stat { margin-inline-end: 4.9rem; }
 .skill[data-wide-level] .level { font-size: clamp(1.05rem, 2.4vw, 1.65rem); }
 .skill .awakening { margin-top: .63rem; }
 .quick-log { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; margin-top: .75rem; }
@@ -735,6 +736,25 @@ input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--accent)
 [data-compact] .xp-caption { margin-bottom: .2rem; }
 [data-compact] .quick-log, [data-compact] .skill-activity, [data-compact] .skill .awakening { margin-top: .4rem; }
 [data-compact] .skill-actions { margin-top: 0; }
+
+.skill-grid[data-ultra] { grid-template-columns: minmax(0, 1fr); gap: .36rem; }
+.skill-grid[data-ultra] .skill {
+  --cut: 9px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+  align-items: center;
+  gap: .35rem .7rem;
+  padding: .2rem .65rem;
+}
+[data-ultra] .skill-heading { min-width: 0; }
+[data-ultra] .skill-heading h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.07rem; }
+[data-ultra] .skill .stats { display: block; margin: 0; padding: 0; }
+[data-ultra] .stats > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .35rem; }
+[data-ultra] .skill .stats dd { font-size: 1.05rem; margin: 0; }
+[data-ultra] .quick-log { display: block; margin: 0; }
+[data-ultra] .quick-log button { padding-inline: .65rem; }
+[data-ultra] .skill :is(.mini-crest, .title, .rank, .practice-stat, .xp,
+  [data-preset], .skill-activity, .awakening, .skill-actions) { display: none; }
 
 .preset-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin-top: .55rem; }
 .preset-fields .field { margin: 0; min-width: 0; }

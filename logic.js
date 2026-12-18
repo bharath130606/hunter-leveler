@@ -3,6 +3,7 @@
 const Hunter = ((titles) => {
   const VERSION = 1;
   const XP_PER_LEVEL = 2000;
+  const OVERALL_XP_PER_LEVEL = 10000;
   const ranks = Object.freeze([
     [0n, 'E-Rank'],
     [1500n, 'D-Rank'],
@@ -16,13 +17,15 @@ const Hunter = ((titles) => {
     'DSA', 'Aptitude', 'Communication', 'Typing', 'Science', 'Reasoning', 'Fullstack', 'AI', 'Vibe Coding',
   ]);
 
-  function progress(totalMinutes) {
+  function progress(totalMinutes, xpPerLevel = XP_PER_LEVEL) {
     const minutes = BigInt(totalMinutes);
     const xp = minutes * 1000n / 60n;
-    const level = xp / BigInt(XP_PER_LEVEL) + 1n;
-    const titleIndex = Math.min(titles.length - 1, Number(level / 25n));
+    const level = xp / BigInt(xpPerLevel) + 1n;
+    // Title unlocks follow the original practice thresholds for both progress tracks.
+    const titleLevel = xp / BigInt(XP_PER_LEVEL) + 1n;
+    const titleIndex = Math.min(titles.length - 1, Number(titleLevel / 25n));
     const [, rank] = ranks.findLast(([threshold]) => minutes >= threshold);
-    return { xp, level, xpIntoLevel: Number(xp % BigInt(XP_PER_LEVEL)), rank, title: titles[titleIndex] };
+    return { xp, level, xpIntoLevel: Number(xp % BigInt(xpPerLevel)), rank, title: titles[titleIndex] };
   }
 
   function overallMinutes(save) {
@@ -113,7 +116,8 @@ const Hunter = ((titles) => {
       save: next,
       upgrades: [
         ...upgrades('skill', progress(skill.totalMinutes), progress(totalMinutes)),
-        ...upgrades('overall', progress(previousOverall), progress(previousOverall + BigInt(minutes))),
+        ...upgrades('overall', progress(previousOverall, OVERALL_XP_PER_LEVEL),
+          progress(previousOverall + BigInt(minutes), OVERALL_XP_PER_LEVEL)),
       ],
     };
   }
@@ -182,7 +186,7 @@ const Hunter = ((titles) => {
   }
 
   return {
-    XP_PER_LEVEL, ranks, starterSkills, progress, overallMinutes, emptySave, parseMinutes, validId, addSkill,
+    XP_PER_LEVEL, OVERALL_XP_PER_LEVEL, ranks, starterSkills, progress, overallMinutes, emptySave, parseMinutes, validId, addSkill,
     renameSkill, deleteSkill, undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
   };
 })(typeof module === 'undefined' ? HUNTER_TITLES : require('./titles.js'));

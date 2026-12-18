@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#030b18">
-  <title>Hunter System v1.0.1</title>
+  <title>Hunter System v1.0.2</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script src="./titles.js" defer></script>
@@ -96,7 +96,7 @@
           </div>
           <div class="xp">
             <div class="xp-caption"><span>Level XP</span><span data-field="xp"></span></div>
-            <div class="meter" role="progressbar" aria-label="Overall Hunter current level XP" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
+            <div class="meter" role="progressbar" aria-label="Overall Hunter current level XP" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="0"><span class="meter-fill"></span></div>
           </div>
           <div class="status-detail" id="status-awakening">
             <div><p class="awakening"><span>Next Awakening</span> <strong data-field="next"></strong></p></div>
@@ -141,7 +141,7 @@
         </div>
       </section>
     </main>
-    <footer class="footer"><span>HUNTER SYSTEM / v1.0.1</span><span><i aria-hidden="true"></i> Local save</span></footer>
+    <footer class="footer"><span>HUNTER SYSTEM / v1.0.2</span><span><i aria-hidden="true"></i> Local save</span></footer>
   </div>
 
   <template id="skill-template">
@@ -156,11 +156,12 @@
       </div>
       <dl class="stats">
         <div><dt>Level</dt><dd class="level" data-field="level"></dd></div>
-        <div><dt>Practice time</dt><dd class="time" data-field="hours"></dd></div>
+        <div class="practice-stat"><dt>Practice time</dt><dd class="time" data-field="hours"></dd></div>
       </dl>
       <div class="xp">
         <div class="xp-caption"><span>Level XP</span><span data-field="xp"></span></div>
         <div class="meter" role="progressbar" aria-label="Current level XP" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
+        <output class="xp-float" aria-hidden="true" hidden></output>
       </div>
       <div class="quick-log" aria-label="Quick log" role="group">
         <button type="button" data-preset="0"></button>
@@ -172,7 +173,6 @@
       <p class="awakening"><span>Next Awakening</span> <strong data-field="next"></strong></p>
       <div class="skill-actions">
         <button type="button" class="text-button" data-action="undo"><svg class="icon" aria-hidden="true"><use href="#undo-icon"></use></svg> Undo</button>
-        <span class="xp-float-slot"><output class="xp-float" aria-hidden="true" hidden></output></span>
         <button type="button" class="text-button" data-action="manage"><svg class="icon pin-indicator" aria-hidden="true" hidden><use href="#pin-icon"></use></svg><span>Manage</span></button>
       </div>
     </article>

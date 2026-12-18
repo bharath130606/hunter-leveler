@@ -1,11 +1,13 @@
-# Hunter System v1.0.1
+# Hunter System v1.0.2
 
 A browser-based practice tracker with exact XP, levels, ranks, and 200 titles. Progress continues past 10,000 hours.
+
+Overall Hunter levels take 10,000 XP. Individual skill levels take 2,000 XP. Both earn XP at the same rate, with rank and title unlocks tied to their original practice thresholds.
 
 ## Use the dashboard
 
 - Add a skill or load the optional starter skills. The three quick-log buttons default to 15, 30, and 60 minutes. In **Settings → Quick-Log Presets**, choose three distinct durations from 1–120 minutes or reset the defaults. **Custom** still accepts any whole duration in that range. **Undo** reverses the last log for a skill once, even after reloading. **Manage** lets you rename, pin, reorder, or delete a skill.
-- Each skill shows today's recorded duration and its last known practice date. **Compact Cards** reduces card spacing. The control in **Status** collapses the Hunter profile to its name, level, rank, and XP. Both display preferences persist independently.
+- Each skill shows today's recorded duration and its last known practice date. **Compact Cards** reduces card spacing. **Ultra-Compact List** shows the skill name, level, and **Custom** in a single row. Switch it off in Settings to access **Undo**, **Manage**, and the quick-log presets. Ultra-Compact List is a device-local choice. The control in **Status** collapses the Hunter profile to its name, level, rank, and XP.
 - **Daily Quest** shows the last seven local calendar days and gives the full completion percentage and excess time once the goal is reached. The default target is 120 minutes. Optional **Haptic Feedback** runs on eligible logs independently of sound. It starts off and is unavailable in browsers without vibration support.
 - Open **Hunter archives → Hunter Records** or use **Calendar** beside the seven-day strip. Hunter Calendar shows 365 days of recorded practice, with an Overall Hunter view and a filter for each active skill. Select a day for its Daily Battle Report. Tab into the calendar and use the arrow keys to move between days. **Mastery Breakdown** shows each active skill's share of lifetime practice alongside the existing radar chart.
 
@@ -22,7 +24,7 @@ The report uses the target last recorded for the selected date when logging prac
 | **Save Code** or **Export JSON** | v0.1-compatible progress, including skill IDs, names, exact minutes, last undoable logs, and sound on/off |
 | **Export full backup** | Progress plus daily totals, recorded per-skill activity, historical targets, daily undo dates, celebration history, pins, order, and portable Settings preferences |
 
-**Import JSON** accepts v0.1 progress JSON, v1.0 full backups (format version 1), and v1.0.1 full backups (format version 2). Review and confirm the replacement before importing. Restoring a v0.1 Save Code or JSON replaces progress and clears daily history, pins, and ordering. It keeps this device's current preferences. Legacy Undo can still reverse the latest lifetime log. Back up before clearing browser data, moving devices, or editing the same save in the old app.
+**Import JSON** accepts v0.1 progress JSON and both full backup format versions. Review and confirm the replacement before importing. Restoring a v0.1 Save Code or JSON replaces progress and clears daily history, pins, and ordering. It keeps this device's current preferences. Legacy Undo can still reverse the latest lifetime log. Back up before clearing browser data, moving devices, or editing the same save in the old app.
 
 **Last backup** is device-local. It records a successful Save Code clipboard write or a browser download request for either JSON export. A requested download may still be discarded by the browser or user. The timestamp stays outside portable backups.
 
