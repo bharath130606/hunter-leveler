@@ -1,4 +1,4 @@
-# Hunter System v1.0.2
+# Hunter System v1.0.3
 
 A browser-based practice tracker with exact XP, levels, ranks, and 200 titles. Progress continues past 10,000 hours.
 
@@ -7,7 +7,7 @@ Overall Hunter levels take 10,000 XP. Individual skill levels take 2,000 XP. Bot
 ## Use the dashboard
 
 - Add a skill or load the optional starter skills. The three quick-log buttons default to 15, 30, and 60 minutes. In **Settings → Quick-Log Presets**, choose three distinct durations from 1–120 minutes or reset the defaults. **Custom** still accepts any whole duration in that range. **Undo** reverses the last log for a skill once, even after reloading. **Manage** lets you rename, pin, reorder, or delete a skill.
-- Each skill shows today's recorded duration and its last known practice date. **Compact Cards** reduces card spacing. **Ultra-Compact List** shows the skill name, level, and **Custom** in a single row. Switch it off in Settings to access **Undo**, **Manage**, and the quick-log presets. Ultra-Compact List is a device-local choice. The control in **Status** collapses the Hunter profile to its name, level, rank, and XP.
+- Each skill shows today's recorded duration and its last known practice date. **Compact Cards** reduces card spacing. **Ultra-Compact List** shows the skill name, level, and one quick-log button in each row. Set **Ultra-Compact button minutes** in Settings to any whole duration from 1–120. It defaults to 15 minutes, applies to every row, and stays on this device until changed. Switch the list off to access **Custom**, **Undo**, **Manage**, and the three regular presets. The control in **Status** collapses the Hunter profile to its name, level, rank, and XP.
 - **Daily Quest** shows the last seven local calendar days and gives the full completion percentage and excess time once the goal is reached. The default target is 120 minutes. Optional **Haptic Feedback** runs on eligible logs independently of sound. It starts off and is unavailable in browsers without vibration support.
 - Open **Hunter archives → Hunter Records** or use **Calendar** beside the seven-day strip. Hunter Calendar shows 365 days of recorded practice, with an Overall Hunter view and a filter for each active skill. Select a day for its Daily Battle Report. Tab into the calendar and use the arrow keys to move between days. **Mastery Breakdown** shows each active skill's share of lifetime practice alongside the existing radar chart.
 

@@ -759,6 +759,7 @@ input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--accent)
 .preset-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin-top: .55rem; }
 .preset-fields .field { margin: 0; min-width: 0; }
 .mode-settings button span { color: var(--muted); font: 400 .82rem/1 var(--mono); }
+.mode-settings .target-form { flex: 1 0 100%; min-width: 0; }
 .backup-latest { margin-bottom: .15rem; padding-bottom: .5rem; border-bottom: 1px solid var(--line); }
 
 .quest-week { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 .45rem; margin-top: .3rem; }
