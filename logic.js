@@ -182,7 +182,7 @@ const Hunter = ((titles) => {
   }
 
   return {
-    XP_PER_LEVEL, ranks, starterSkills, progress, overallMinutes, emptySave, parseMinutes, addSkill,
+    XP_PER_LEVEL, ranks, starterSkills, progress, overallMinutes, emptySave, parseMinutes, validId, addSkill,
     renameSkill, deleteSkill, undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
   };
 })(typeof module === 'undefined' ? HUNTER_TITLES : require('./titles.js'));

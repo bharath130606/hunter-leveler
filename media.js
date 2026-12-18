@@ -6,6 +6,9 @@ const HunterMedia = (() => {
     { id: 'rank', label: 'Rank Up' },
     { id: 'click', label: 'HUD Click' },
     { id: 'daily', label: 'Daily Quest' },
+    { id: 'xp', label: 'XP Gain' },
+    { id: 'title', label: 'New Title' },
+    { id: 'monarch', label: 'Monarch' },
     { id: 'emblem', label: 'Hunter emblem', image: true },
   ]);
   const supportedTypes = {
@@ -164,3 +167,5 @@ const HunterMedia = (() => {
 
   return { slots, create, imageUrl };
 })();
+
+if (typeof module !== 'undefined') module.exports = HunterMedia;

@@ -6,11 +6,17 @@ const HunterSystem = ((Hunter, titles) => {
   const rankIds = Object.freeze(['e', 'd', 'c', 'b', 'a', 's', 'monarch']);
   const rewardPriority = ['rank', 'title', 'daily', 'level', 'milestone'];
   const backupFormat = 'hunter-system-full';
+  const activityVersion = 2;
   const dayLength = 86_400_000;
-  const defaultPreferences = Object.freeze({ hunterName: 'Hunter', theme: 'blue', volume: 40, dailyTarget: 120 });
+  const defaultPresets = Object.freeze([15, 30, 60]);
+  const legacyPreferences = { hunterName: 'Hunter', theme: 'blue', volume: 40, dailyTarget: 120 };
+  const newPreferences = { presets: defaultPresets, compact: false, collapsed: false, haptics: false };
+  const defaultPreferences = Object.freeze({ ...legacyPreferences, ...newPreferences });
+  const changes = new WeakMap();
+  const latestDates = new WeakMap();
 
   function newExtra(preferences = defaultPreferences) {
-    return { preferences: { ...preferences }, days: {}, undo: {}, order: [], pins: [] };
+    return { preferences: { ...preferences }, days: {}, undo: {}, order: [], pins: [], practice: {} };
   }
 
   function fields(value, keys) {
@@ -22,8 +28,15 @@ const HunterSystem = ((Hunter, titles) => {
     return Number.isInteger(value) && value >= min && value <= max;
   }
 
-  function validatePreferences(preferences) {
-    if (!fields(preferences, Object.keys(defaultPreferences))) throw new Error('Invalid preferences.');
+  function parsePresets(values) {
+    if (!Array.isArray(values) || values.length !== defaultPresets.length) throw new Error('Enter three quick-log presets.');
+    const presets = Array.from(values, Hunter.parseMinutes);
+    if (new Set(presets).size !== presets.length) throw new Error('Use three different quick-log presets.');
+    return presets;
+  }
+
+  function validatePreferences(preferences, version = activityVersion) {
+    if (!fields(preferences, Object.keys(version === 1 ? legacyPreferences : defaultPreferences))) throw new Error('Invalid preferences.');
     const { hunterName, theme, volume, dailyTarget } = preferences;
     if (typeof hunterName !== 'string' || hunterName.length > 120 || !hunterName
       || hunterName !== hunterName.trim() || /[\u0000-\u001f\u007f]/.test(hunterName)) {
@@ -32,11 +45,26 @@ const HunterSystem = ((Hunter, titles) => {
     if (!['blue', 'shadow'].includes(theme)) throw new Error('Invalid theme.');
     if (!integer(volume, 0, 100)) throw new Error('Volume must be 0–100.');
     if (!integer(dailyTarget, 1, 1440)) throw new Error('Enter a whole daily target from 1 to 1,440 minutes.');
+    if (version === 1) return { ...preferences, ...newPreferences };
+    const { presets, compact, collapsed, haptics } = preferences;
+    if (!Array.isArray(presets) || presets.length !== defaultPresets.length
+      || new Set(presets).size !== presets.length || Array.from(presets).some((minutes) => !integer(minutes, 1, 120))
+      || [compact, collapsed, haptics].some((value) => typeof value !== 'boolean')) throw new Error('Invalid preferences.');
     return preferences;
   }
 
-  function withPreferences(extra, updates) {
-    return { ...extra, preferences: validatePreferences({ ...extra.preferences, ...updates }) };
+  function withPreferences(extra, updates, date) {
+    const preferences = validatePreferences({ ...extra.preferences, ...updates });
+    if (date && Object.hasOwn(updates, 'dailyTarget')) {
+      if (!validDate(date)) throw new Error('This device has an invalid local date.');
+      const record = extra.practice[date];
+      if (record?.target !== preferences.dailyTarget) {
+        const practice = { ...extra.practice, [date]: { skills: record?.skills ?? {}, target: preferences.dailyTarget } };
+        if (latestDates.has(extra.practice)) latestDates.set(practice, latestDates.get(extra.practice));
+        return changeDay(extra, date, { preferences, practice });
+      }
+    }
+    return { ...extra, preferences };
   }
 
   function dateKey(date = new Date()) {
@@ -51,34 +79,81 @@ const HunterSystem = ((Hunter, titles) => {
     return Date.parse(key + 'T00:00:00Z') / dayLength;
   }
 
+  function dateFromDay(day) {
+    return new Date(day * dayLength).toISOString().slice(0, 10);
+  }
+
+  function datesEnding(today, length) {
+    const end = dayNumber(today);
+    return Array.from({ length }, (_, index) => dateFromDay(end - length + index + 1));
+  }
+
+  function weekday(key) {
+    return new Date(dayNumber(key) * dayLength).getUTCDay();
+  }
+
   function validDate(key) {
     if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
     const day = dayNumber(key);
-    return Number.isFinite(day) && new Date(day * dayLength).toISOString().slice(0, 10) === key;
+    return Number.isFinite(day) && dateFromDay(day) === key;
   }
 
   function dictionary(value) {
     return value && typeof value === 'object' && !Array.isArray(value);
   }
 
-  function validateExtra(extra, save) {
-    if (!fields(extra, ['preferences', 'days', 'undo', 'order', 'pins'])
-      || !dictionary(extra.days) || !dictionary(extra.undo)) throw new Error('Invalid activity format.');
-    validatePreferences(extra.preferences);
+  function changeDay(extra, date, updates) {
+    const next = { ...extra, ...updates };
+    changes.set(next, { extra, date });
+    return next;
+  }
+
+  function validateExtra(extra, save, version = activityVersion, previous) {
+    if (version !== 1 && version !== activityVersion) throw new Error('Unsupported activity version.');
+    const keys = ['preferences', 'days', 'undo', 'order', 'pins'];
+    if (version === activityVersion) keys.push('practice');
+    if (!fields(extra, keys) || !dictionary(extra.days) || !dictionary(extra.undo)
+      || (version === activityVersion && !dictionary(extra.practice))) throw new Error('Invalid activity format.');
+    const preferences = validatePreferences(extra.preferences, version);
     const skills = new Map(save.skills.map((skill) => [skill.id, skill]));
     for (const ids of [extra.order, extra.pins]) {
       if (!Array.isArray(ids) || new Set(ids).size !== ids.length || ids.some((id) => !skills.has(id))) {
         throw new Error('Invalid skill order or pins.');
       }
     }
-    for (const [date, record] of Object.entries(extra.days)) {
-      if (!validDate(date) || !fields(record, ['minutes', 'celebrated'])
-        || typeof record.minutes !== 'string' || !/^(0|[1-9]\d*)$/.test(record.minutes)
-        || typeof record.celebrated !== 'boolean' || (record.minutes === '0' && !record.celebrated)) {
-        throw new Error('Invalid daily activity.');
+    // A committed timeline is already validated. Normal logs and undo change just one date.
+    const change = changes.get(extra);
+    const practiceByDay = extra.practice ?? {};
+    const sameTimeline = previous && previous.days === extra.days && previous.practice === extra.practice;
+    const oneChange = previous && change?.extra === previous;
+    const totals = !sameTimeline && !oneChange ? new Map() : null;
+    const dailyKeys = oneChange ? [change.date]
+      : sameTimeline ? [] : new Set([...Object.keys(extra.days), ...Object.keys(practiceByDay)]);
+    for (const date of dailyKeys) {
+      const record = extra.days[date];
+      if (!validDate(date) || (Object.hasOwn(extra.days, date)
+        && (!fields(record, ['minutes', 'celebrated']) || typeof record.minutes !== 'string'
+          || !/^(0|[1-9]\d*)$/.test(record.minutes) || typeof record.celebrated !== 'boolean'
+          || (record.minutes === '0' && !record.celebrated)))) throw new Error('Invalid daily activity.');
+      if (!Object.hasOwn(practiceByDay, date)) continue;
+      const practice = practiceByDay[date];
+      if (!fields(practice, ['skills', 'target']) || !dictionary(practice.skills)
+        || (practice.target !== null && !integer(practice.target, 1, 1440))) throw new Error('Invalid daily practice.');
+      let attributed = 0n;
+      for (const [id, minutes] of Object.entries(practice.skills)) {
+        if (!Hunter.validId(id) || typeof minutes !== 'string' || !/^[1-9]\d*$/.test(minutes)) throw new Error('Invalid skill practice.');
+        const duration = BigInt(minutes);
+        attributed += duration;
+        if (totals && skills.has(id)) {
+          const lifetime = (totals.get(id) ?? 0n) + duration;
+          if (lifetime > BigInt(skills.get(id).totalMinutes)) throw new Error('Skill practice exceeds lifetime minutes.');
+          totals.set(id, lifetime);
+        }
       }
+      if (attributed > dayMinutes(extra, date)) throw new Error('Daily activity does not cover recorded skill practice.');
     }
     const reversible = new Map();
+    const migrated = {};
     for (const [id, entry] of Object.entries(extra.undo)) {
       if (!fields(entry, ['date', 'minutes']) || !validDate(entry.date) || !skills.has(id) || !integer(entry.minutes, 1, 120)
         || skills.get(id).lastLogMinutes !== entry.minutes || !Object.hasOwn(extra.days, entry.date)) {
@@ -87,12 +162,18 @@ const HunterSystem = ((Hunter, titles) => {
       const count = (reversible.get(entry.date) ?? 0n) + BigInt(entry.minutes);
       if (count > BigInt(extra.days[entry.date].minutes)) throw new Error('Activity does not cover the undoable logs.');
       reversible.set(entry.date, count);
+      if (version === 1) {
+        const practice = migrated[entry.date] ??= { skills: {}, target: null };
+        Object.defineProperty(practice.skills, id, { value: String(entry.minutes), enumerable: true });
+      } else if (skillDayMinutes(extra, entry.date, id) < BigInt(entry.minutes)) {
+        throw new Error('Skill practice does not cover the undoable log.');
+      }
     }
-    return extra;
+    return version === 1 ? { ...extra, preferences, practice: migrated } : extra;
   }
 
   function exportBackup(save, extra) {
-    return JSON.stringify({ format: backupFormat, version: 1, progress: save, activity: extra });
+    return JSON.stringify({ format: backupFormat, version: activityVersion, progress: save, activity: extra });
   }
 
   function readBackup(text) {
@@ -103,15 +184,92 @@ const HunterSystem = ((Hunter, titles) => {
       throw new Error('Invalid JSON save.');
     }
     if (value?.format !== backupFormat) return { save: Hunter.validateSave(value), extra: null };
-    if (!fields(value, ['format', 'version', 'progress', 'activity']) || value.version !== 1) {
+    if (!fields(value, ['format', 'version', 'progress', 'activity']) || ![1, activityVersion].includes(value.version)) {
       throw new Error('Unsupported full backup format.');
     }
     const save = Hunter.validateSave(value.progress);
-    return { save, extra: validateExtra(value.activity, save) };
+    return { save, extra: validateExtra(value.activity, save, value.version) };
   }
 
   function dayMinutes(extra, key) {
     return BigInt(extra.days[key]?.minutes ?? '0');
+  }
+
+  function skillDayMinutes(extra, date, id) {
+    const skills = extra.practice[date]?.skills;
+    return skills && Object.hasOwn(skills, id) ? BigInt(skills[id]) : 0n;
+  }
+
+  function setSkillDay(extra, date, id, minutes, target) {
+    const record = extra.practice[date];
+    const skills = { ...record?.skills, [id]: String(minutes) };
+    if (!minutes) delete skills[id];
+    const practice = { ...extra.practice, [date]: { skills, target } };
+    if (target === null && !Object.keys(skills).length) delete practice[date];
+    const known = latestDates.get(extra.practice);
+    if (known) {
+      const latest = known.get(id);
+      if (minutes && (!latest || date > latest)) {
+        latestDates.set(practice, new Map(known).set(id, date));
+      } else if (!minutes && latest === date) {
+        let older;
+        for (const key of Object.keys(practice)) {
+          if ((!older || key > older) && Object.hasOwn(practice[key].skills, id)) older = key;
+        }
+        const revised = new Map(known);
+        if (older) revised.set(id, older);
+        else revised.delete(id);
+        latestDates.set(practice, revised);
+      } else latestDates.set(practice, known);
+    }
+    return practice;
+  }
+
+  function lastPracticed(extra, skill, today) {
+    let dates = latestDates.get(extra.practice);
+    if (!dates) {
+      dates = new Map();
+      for (const [date, { skills }] of Object.entries(extra.practice)) {
+        for (const id of Object.keys(skills)) {
+          if (!dates.has(id) || date > dates.get(id)) dates.set(id, date);
+        }
+      }
+      latestDates.set(extra.practice, dates);
+    }
+    const date = dates.get(skill.id);
+    if (!date) return { label: skill.totalMinutes ? 'Unknown' : 'Never practiced' };
+    const age = dayNumber(today) - dayNumber(date);
+    const label = age === 0 ? 'Today' : age === 1 ? 'Yesterday' : age > 1 ? age + ' days ago' : '';
+    return { label, date };
+  }
+
+  function percentTenths(minutes, total) {
+    return total ? (minutes * 1000n + total / 2n) / total : 0n;
+  }
+
+  function dailyCompletion(minutes, target) {
+    return {
+      percent: percentTenths(minutes, target),
+      excess: minutes > target ? minutes - target : 0n,
+      reached: minutes >= target,
+    };
+  }
+
+  function activity(extra, date, id = '') {
+    const total = dayMinutes(extra, date);
+    const practice = extra.practice[date];
+    const contributions = Object.entries(practice?.skills ?? {}).map(([skillId, minutes]) => [skillId, BigInt(minutes)]);
+    const unattributed = total - contributions.reduce((sum, [, minutes]) => sum + minutes, 0n);
+    const target = practice?.target ?? null;
+    return { total, contributions, unattributed, target, minutes: id ? skillDayMinutes(extra, date, id) : total };
+  }
+
+  function intensity(minutes, target = null) {
+    const scale = BigInt(target ?? legacyPreferences.dailyTarget);
+    if (!minutes) return 0;
+    if (minutes >= scale) return 4;
+    if (minutes * 3n >= scale * 2n) return 3;
+    return minutes * 3n >= scale ? 2 : 1;
   }
 
   function records(extra, today) {
@@ -197,11 +355,11 @@ const HunterSystem = ((Hunter, titles) => {
     if (completed) events.push({ kind: 'daily', target: 'daily', from: previousDay, to: currentDay, goal: target });
     return {
       save: result.save,
-      extra: {
-        ...extra,
+      extra: changeDay(extra, date, {
         days: { ...extra.days, [date]: { minutes: String(currentDay), celebrated: wasCelebrated || completed } },
         undo: { ...extra.undo, [id]: { date, minutes } },
-      },
+        practice: setSkillDay(extra, date, id, skillDayMinutes(extra, date, id) + BigInt(minutes), Number(target)),
+      }),
       minutes,
       xpDelta: Hunter.progress(skill.totalMinutes).xp - Hunter.progress(previousSkill).xp,
       reward: rewardFor(events),
@@ -219,7 +377,8 @@ const HunterSystem = ((Hunter, titles) => {
     delete undoable[id];
     if (remaining === 0n && !days[date].celebrated) delete days[date];
     else days[date] = { ...days[date], minutes: String(remaining) };
-    return { save: next, extra: { ...extra, days, undo: undoable } };
+    const practice = setSkillDay(extra, date, id, skillDayMinutes(extra, date, id) - BigInt(minutes), extra.practice[date].target);
+    return { save: next, extra: changeDay(extra, date, { days, undo: undoable, practice }) };
   }
 
   function remove(save, extra, id) {
@@ -272,10 +431,32 @@ const HunterSystem = ((Hunter, titles) => {
     return event ? { ...rewardFor([{ target: 'overall', ...event }]), preview: true } : null;
   }
 
+  function createHaptics(device, now = () => performance.now()) {
+    const supported = typeof device.vibrate === 'function';
+    const patterns = [12, [20, 35, 25], [30, 45, 40]];
+    let lastAt = -Infinity;
+    let lastPriority = 0;
+    return {
+      supported,
+      play(enabled, reward) {
+        if (!supported || !enabled || reward?.preview) return;
+        const priority = reward?.effect === 'rank' || reward?.effect === 'monarch' ? 2
+          : reward?.events.some(({ kind }) => kind === 'level') ? 1 : 0;
+        const time = now();
+        if (time - lastAt < 180 && priority <= lastPriority) return;
+        lastAt = time;
+        lastPriority = priority;
+        try { device.vibrate(patterns[priority]); } catch { /* Vibration is optional. */ }
+      },
+    };
+  }
+
   return {
-    rankIds, titleCount: titles.length, newExtra, withPreferences, validateExtra, validatePreferences,
-    exportBackup, readBackup, dateKey, dayMinutes, records, titleAt, roadmap, nextAwakening,
-    log, undo, remove, orderedSkills, togglePin, moveSkill, preview,
+    activityVersion, rankIds, titleCount: titles.length, defaultPresets, newExtra, withPreferences,
+    parsePresets, validateExtra, validatePreferences, exportBackup, readBackup,
+    dateKey, datesEnding, weekday, dayMinutes, skillDayMinutes, lastPracticed, percentTenths,
+    dailyCompletion, activity, intensity, records, titleAt, roadmap, nextAwakening,
+    log, undo, remove, orderedSkills, togglePin, moveSkill, preview, createHaptics,
   };
 })(
   typeof module === 'undefined' ? Hunter : require('./logic.js'),

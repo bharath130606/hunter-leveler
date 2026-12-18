@@ -4,6 +4,8 @@ const HunterViews = (() => {
   const number = new Intl.NumberFormat('en-US');
   const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+  const calendarDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeZone: 'UTC' });
+  const monthName = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
   const svgNamespace = 'http://www.w3.org/2000/svg';
   const rewardNames = {
     level: 'LEVEL UP!',
@@ -51,8 +53,26 @@ const HunterViews = (() => {
     return minutes < 60n ? number.format(minutes) + ' m' : hours(minutes);
   }
 
+  function compactDuration(total) {
+    const minutes = BigInt(total);
+    const rest = minutes % 60n;
+    if (minutes < 60n) return minutes + 'm';
+    return number.format(minutes / 60n) + 'h' + (rest ? ' ' + rest + 'm' : '');
+  }
+
+  function percent(tenths, fixed = false) {
+    const decimal = tenths % 10n;
+    return number.format(tenths / 10n) + (decimal || fixed ? '.' + decimal : '') + '%';
+  }
+
   function dateText(date, withYear = false) {
     return (withYear ? fullDate : shortDate).format(new Date(date + 'T00:00:00Z'));
+  }
+
+  function dayLabel(date, minutes, partial = false) {
+    const label = calendarDate.format(new Date(date + 'T00:00:00Z'));
+    const duration = minutes ? compactDuration(minutes) + ' recorded' : partial ? 'Skill practice unknown' : 'No recorded practice';
+    return label + ' · ' + duration + (partial ? ' · Some practice has no skill breakdown' : '');
   }
 
   function field(panel, key, value) {
@@ -195,6 +215,141 @@ const HunterViews = (() => {
     return view;
   }
 
+  function battleReport(date, activity, names) {
+    const { total, contributions, unattributed, target } = activity;
+    const time = el('time', '', calendarDate.format(new Date(date + 'T00:00:00Z')));
+    time.dateTime = date;
+    const details = el('dl', 'battle-details');
+    function row(label, value) {
+      const name = el('dt', '', label);
+      name.dir = 'auto';
+      details.append(name, el('dd', '', value));
+    }
+    for (const [id, minutes] of contributions) row(names.get(id) ?? 'Deleted skill', compactDuration(minutes));
+    if (unattributed) row('Unattributed practice', compactDuration(unattributed));
+    row('Daily target', target === null ? 'Unknown' : compactDuration(target));
+    if (target !== null) {
+      const completion = HunterSystem.dailyCompletion(total, BigInt(target));
+      row('Completion', percent(completion.percent) + (completion.reached ? ' · Reached' : ' · Below target'));
+    }
+    return { time, total: el('strong', '', 'Total practice: ' + compactDuration(total)), details };
+  }
+
+  function calendar(save, extra, today, initialSkill = '', initialDate = today) {
+    const node = el('section', 'hunter-calendar');
+    const picker = el('label', 'field calendar-picker', 'Activity for');
+    const select = el('select');
+    const names = new Map(save.skills.map(({ id, name }) => [id, name]));
+    for (const [id, name] of [['', 'Overall Hunter'], ...names]) {
+      const option = el('option', '', name);
+      option.value = id;
+      select.append(option);
+    }
+    select.value = names.has(initialSkill) ? initialSkill : '';
+    picker.append(select);
+    const header = el('div', 'calendar-heading');
+    header.append(el('h3', '', 'Hunter Calendar'), picker);
+
+    const dates = HunterSystem.datesEnding(today, 365);
+    const activity = dates.map((date) => HunterSystem.activity(extra, date));
+    const offset = (HunterSystem.weekday(dates[0]) + 6) % 7;
+    const weekCount = Math.ceil((dates.length + offset) / 7);
+    const scroller = el('div', 'calendar-scroll');
+    const grid = el('div', 'calendar-grid');
+    grid.style.setProperty('--weeks', weekCount);
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Daily practice calendar. Use arrow keys to move between days.');
+    ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach((day, index) => {
+      const label = el('span', 'calendar-weekday', day);
+      label.style.gridRow = index + 2;
+      label.setAttribute('aria-hidden', 'true');
+      grid.append(label);
+    });
+    const cells = dates.map((date, index) => {
+      const day = index + offset;
+      const column = (day - day % 7) / 7 + 2;
+      if (date.endsWith('-01') || (index === 0 && date.slice(0, 7) === dates[7].slice(0, 7))) {
+        const month = el('span', 'calendar-month', monthName.format(new Date(date + 'T00:00:00Z')));
+        month.style.gridColumn = Math.min(column, weekCount) + ' / span 2';
+        month.setAttribute('aria-hidden', 'true');
+        grid.append(month);
+      }
+      const cell = button('', () => selectDay(index), 'activity-cell calendar-day');
+      cell.dataset.date = date;
+      cell.style.gridColumn = column;
+      cell.style.gridRow = day % 7 + 2;
+      cell.tabIndex = -1;
+      cell.setAttribute('aria-pressed', 'false');
+      if (date === today) cell.setAttribute('aria-current', 'date');
+      grid.append(cell);
+      return cell;
+    });
+    scroller.append(grid);
+
+    const legend = el('div', 'calendar-legend');
+    const legendScale = el('div', 'legend-scale', 'Less');
+    for (let level = 0; level <= 4; level++) {
+      const sample = el('span', 'activity-cell');
+      sample.dataset.intensity = level;
+      sample.setAttribute('aria-hidden', 'true');
+      legendScale.append(sample);
+    }
+    legendScale.append('More');
+    const unavailable = el('span', 'legacy-legend', 'Partial or missing skill history');
+    legend.append(legendScale, unavailable);
+    const report = el('section', 'battle-report');
+    const reportBody = el('div');
+    const selectedSummary = el('div', 'battle-summary');
+    selectedSummary.setAttribute('aria-live', 'polite');
+    selectedSummary.setAttribute('aria-atomic', 'true');
+    report.append(el('h3', 'panel-label', '[ DAILY BATTLE REPORT ]'), selectedSummary, reportBody);
+    node.append(header, scroller, legend,
+      el('p', 'view-detail', 'Intensity follows the recorded daily target, with a 120m scale for dates without a target.'), report);
+
+    let selected = dates.length - 1;
+    function selectDay(index) {
+      cells[selected].tabIndex = -1;
+      cells[selected].setAttribute('aria-pressed', 'false');
+      selected = index;
+      cells[index].tabIndex = 0;
+      cells[index].setAttribute('aria-pressed', 'true');
+      const { time, total, details } = battleReport(dates[index], activity[index], names);
+      selectedSummary.replaceChildren(time, total);
+      reportBody.replaceChildren(details);
+    }
+    function renderFilter() {
+      const filter = select.value;
+      unavailable.hidden = !filter;
+      cells.forEach((cell, index) => {
+        const { total, target, unattributed } = activity[index];
+        const minutes = filter ? HunterSystem.skillDayMinutes(extra, dates[index], filter) : total;
+        const partial = Boolean(filter && unattributed);
+        const label = dayLabel(dates[index], minutes, partial);
+        cell.title = label;
+        cell.setAttribute('aria-label', label);
+        cell.dataset.intensity = HunterSystem.intensity(minutes, target);
+        cell.toggleAttribute('data-partial', partial);
+      });
+    }
+    grid.addEventListener('keydown', (event) => {
+      const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[event.key];
+      if (step === undefined && event.key !== 'Home' && event.key !== 'End') return;
+      event.preventDefault();
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? dates.length - 1
+        : Math.min(dates.length - 1, Math.max(0, selected + step));
+      selectDay(index);
+      cells[index].focus();
+    });
+    select.addEventListener('change', renderFilter);
+    const initialIndex = dates.indexOf(initialDate);
+    selectDay(initialIndex === -1 ? selected : initialIndex);
+    renderFilter();
+    return {
+      node, select, selected: () => cells[selected],
+      reveal() { scroller.scrollLeft = cells[selected].offsetLeft - scroller.clientWidth + 40; },
+    };
+  }
+
   function radar(top) {
     const graph = svg('svg', {
       viewBox: '0 0 280 250', class: 'mastery-plot', role: 'img',
@@ -232,7 +387,7 @@ const HunterViews = (() => {
     const skills = [...save.skills].sort((a, b) => b.totalMinutes - a.totalMinutes);
     const practiced = skills.filter(({ totalMinutes }) => totalMinutes > 0);
     const top = practiced.slice(0, 6);
-    view.append(el('p', 'view-detail', 'Practice distribution by logged time. Hours describe practice, while expertise depends on what you can do.'));
+    view.append(el('h3', '', 'Hunter Power Distribution'), el('p', 'view-detail', 'Share of lifetime practice across active skills.'));
     if (top.length >= 3) {
       view.append(radar(top), el('p', 'view-detail mastery-legend', 'The chart shows up to six skills. The outer ring matches the highest practice total.'));
     }
@@ -240,19 +395,20 @@ const HunterViews = (() => {
     const list = el('ol', 'mastery-list');
     skills.forEach((skill, index) => {
       const minutes = BigInt(skill.totalMinutes);
-      const tenths = total ? (minutes * 1000n + total / 2n) / total : 0n;
-      const percent = tenths === 0n && minutes > 0n ? '<0.1%' : String(Number(tenths) / 10) + '%';
+      const tenths = HunterSystem.percentTenths(minutes, total);
+      const share = tenths === 0n && minutes > 0n ? '<0.1%' : percent(tenths, true);
       const row = el('li');
-      const name = el('span', '', (index + 1) + '. ' + skill.name);
-      name.dir = 'auto';
-      row.append(name, el('span', 'mastery-value', hours(minutes) + ' · ' + percent));
-      if (top.length < 3 && total > 0n) {
-        const rail = el('span', 'meter');
-        rail.setAttribute('aria-hidden', 'true');
-        rail.style.setProperty('--fill', Number(minutes * 100000n / total) / 100000);
-        rail.append(el('span', 'meter-fill'));
-        row.append(rail);
-      }
+      const name = el('bdi', '', skill.name);
+      const label = el('span', 'mastery-name');
+      if (top.length >= 3 && index < top.length) label.append(el('small', '', (index + 1) + '. '));
+      label.append(name);
+      const value = el('span', 'mastery-value');
+      value.append(el('span', '', hours(minutes)), el('strong', '', share));
+      const rail = el('span', 'meter');
+      rail.setAttribute('aria-hidden', 'true');
+      rail.style.setProperty('--fill', total ? Number(minutes) / Number(total) : 0);
+      rail.append(el('span', 'meter-fill'));
+      row.append(label, value, rail);
       list.append(row);
     });
     view.append(list);
@@ -283,5 +439,8 @@ const HunterViews = (() => {
     return content;
   }
 
-  return { el, button, icon, number, hours, remaining, dateText, field, meter, renderProgress, codex, records, mastery, rewardNames, rewardContent };
+  return {
+    el, button, icon, number, hours, remaining, compactDuration, percent, dayLabel, dateText,
+    field, meter, renderProgress, codex, records, calendar, mastery, rewardNames, rewardContent,
+  };
 })();

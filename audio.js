@@ -4,7 +4,7 @@ const HunterAudio = (() => {
   const priorities = { click: 0, xp: 1, milestone: 2, level: 3, daily: 4, title: 5, rank: 6, monarch: 7 };
   const silent = .0001;
 
-  function create(customAsset) {
+  function create(customAsset, mediaReady) {
     const Audio = window.AudioContext ?? window.webkitAudioContext;
     const decoded = new WeakMap();
     let context;
@@ -236,6 +236,8 @@ const HunterAudio = (() => {
       pending = ticket;
       try {
         if (context.state === 'suspended') await context.resume();
+        if (mediaReady && kind !== 'milestone') await mediaReady().catch(() => {});
+        if (pending !== ticket || !enabled || !volume) return 'silent';
         const blob = customAsset(kind);
         let sample;
         if (blob) {

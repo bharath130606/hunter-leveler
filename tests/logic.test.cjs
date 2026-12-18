@@ -7,6 +7,7 @@ const Hunter = require('../logic.js');
 const titles = require('../titles.js');
 const System = require('../system.js');
 const Store = require('../storage.js');
+const Media = require('../media.js');
 
 function withSkill(name = 'Typing') {
   return Hunter.addSkill(Hunter.emptySave(), 'one', name);
@@ -271,7 +272,17 @@ test('invalid full backups fail validation without replacing an active save', ()
     (data) => { data.activity.order = ['legacy-01', 'legacy-01']; },
     (data) => { data.progress.skills[0].totalMinutes = -4; },
     (data) => { data.media = { sound: 'bogus' }; },
-    (data) => { data.version = 2; },
+    (data) => { data.version = 3; },
+    (data) => { data.version = 1; },
+    (data) => { data.activity.practice[firstDay].skills['legacy-01'] = '0'; },
+    (data) => { data.activity.practice[firstDay].skills['legacy-01'] = '9007199254740993'; },
+    (data) => { data.activity.practice[firstDay].skills = { other: '15' }; },
+    (data) => { data.activity.practice[firstDay].target = '120'; },
+    (data) => {
+      data.activity.days[nextDay] = { minutes: '2880', celebrated: true };
+      data.activity.practice[nextDay] = { skills: { 'legacy-01': '2880' }, target: 120 };
+    },
+    (data) => { data.activity.preferences.presets = [15, 30, 30]; },
   ];
   for (const modify of attacks) {
     const candidate = JSON.parse(valid);
@@ -636,4 +647,277 @@ test('unavailable localStorage and corrupted extension data cannot silently rese
   assert.match(snapshot.warning, /could not be read/);
   assert.equal(Hunter.overallMinutes(snapshot.save), 2939n);
   assert.equal(disk.getItem(Store.coreKey), legacyJson);
+  assert.throws(() => Store.write(disk, snapshot, System.log(snapshot.save, snapshot.extra, 'legacy-01', 15, firstDay)), /restore a backup/);
+  assert.equal(disk.getItem(Store.extraKey), 'malformed');
+});
+
+function v1Activity() {
+  return {
+    preferences: { hunterName: 'యోధుడు 🐉', theme: 'shadow', volume: 35, dailyTarget: 100 },
+    days: {
+      '2024-02-28': { minutes: '90', celebrated: false },
+      [firstDay]: { minutes: '170', celebrated: true },
+    },
+    undo: { 'legacy-01': { date: firstDay, minutes: 119 } },
+    order: ['__proto__', 'legacy-01'],
+    pins: ['__proto__'],
+  };
+}
+
+test('v1 local storage and full backups load with exact history, verified undo and new defaults', () => {
+  const original = v1Activity();
+  const disk = memoryStorage();
+  const raw = JSON.stringify({ version: 1, current: { basis: legacyJson, extra: original } });
+  disk.setItem(Store.extraKey, raw);
+  const local = Store.read(disk);
+  const restored = System.readBackup(JSON.stringify({
+    format: 'hunter-system-full', version: 1, progress: JSON.parse(legacyJson), activity: original,
+  }));
+  assert.deepEqual({ save: local.save, extra: local.extra }, restored);
+  assert.equal(local.warning, '');
+  assert.equal(disk.getItem(Store.extraKey), raw);
+  assert.deepEqual(local.extra.days, original.days);
+  assert.deepEqual(local.extra.undo, original.undo);
+  assert.deepEqual(local.extra.order, original.order);
+  assert.deepEqual(local.extra.pins, original.pins);
+  assert.deepEqual(local.extra.preferences, {
+    ...original.preferences, presets: [15, 30, 60], compact: false, collapsed: false, haptics: false,
+  });
+  assert.deepEqual(System.records(local.extra, nextDay), {
+    current: 2, longest: 2, active: 2, best: { date: firstDay, minutes: 170n },
+  });
+  assert.deepEqual(System.activity(local.extra, firstDay), {
+    total: 170n, minutes: 170n, contributions: [['legacy-01', 119n]], unattributed: 51n, target: null,
+  });
+  assert.equal(System.activity(local.extra, '2024-02-28', '__proto__').unattributed, 90n);
+  assert.equal(System.skillDayMinutes(local.extra, '2024-02-28', '__proto__'), 0n);
+  const rewritten = Store.write(disk, local, { save: local.save, extra: local.extra });
+  assert.equal(JSON.parse(rewritten.rawExtra).version, 2);
+  assert.equal(rewritten.rawCore, legacyJson);
+  assert.equal(JSON.parse(System.exportBackup(local.save, local.extra)).version, 2);
+});
+
+test('both sides of an interrupted v1 envelope upgrade with the matching undo attribution', () => {
+  const original = v1Activity();
+  const renamed = Hunter.exportJson(Hunter.renameSkill(Hunter.importJson(legacyJson), 'legacy-01', 'Updated 🐉'));
+  const pending = { basis: renamed, extra: v1Activity() };
+  pending.extra.preferences.volume = 87;
+  for (const core of [legacyJson, renamed]) {
+    const disk = memoryStorage(core);
+    disk.setItem(Store.extraKey, JSON.stringify({ version: 1, current: { basis: legacyJson, extra: original }, pending }));
+    const matched = Store.read(disk);
+    assert.equal(matched.warning, '');
+    assert.equal(matched.extra.preferences.volume, core === legacyJson ? 35 : 87);
+    assert.equal(System.skillDayMinutes(matched.extra, firstDay, 'legacy-01'), 119n);
+    const after = Store.write(disk, matched, System.log(matched.save, matched.extra, '__proto__', 20, nextDay));
+    assert.equal(Store.read(disk).extra.practice[nextDay].skills.__proto__, '20');
+    assert.equal(System.activity(after.extra, firstDay).unattributed, 51n);
+  }
+});
+
+test('undo after a v1 upgrade removes only the dated log and leaves the legacy remainder', () => {
+  const disk = memoryStorage();
+  disk.setItem(Store.extraKey, JSON.stringify({ version: 1, current: { basis: legacyJson, extra: v1Activity() } }));
+  const { save, extra } = Store.read(disk);
+  assert.equal(System.lastPracticed(extra, save.skills[0], nextDay).label, 'Yesterday');
+  assert.equal(System.lastPracticed(extra, save.skills[1], nextDay).label, 'Unknown');
+  const undone = System.undo(save, extra, 'legacy-01');
+  assert.deepEqual(System.activity(undone.extra, firstDay), {
+    total: 51n, minutes: 51n, contributions: [], unattributed: 51n, target: null,
+  });
+  assert.equal(undone.save.skills[0].totalMinutes, 2760);
+  assert.equal(undone.extra.days[firstDay].celebrated, true);
+  assert.equal(System.lastPracticed(undone.extra, undone.save.skills[0], nextDay).label, 'Unknown');
+});
+
+test('v1 validation still rejects combined undo attribution beyond the legacy day total', () => {
+  const original = v1Activity();
+  original.undo = { ...original.undo, ['__proto__']: { date: firstDay, minutes: 60 } };
+  const save = Hunter.importJson(legacyJson);
+  save.skills[1].lastLogMinutes = 60;
+  assert.throws(() => System.validateExtra(original, save, 1), /does not cover/);
+});
+
+test('private media keeps the four original audio IDs and emblem, with exactly three new audio slots', () => {
+  assert.deepEqual(Media.slots.filter(({ image }) => !image).map(({ id }) => id),
+    ['level', 'rank', 'click', 'daily', 'xp', 'title', 'monarch']);
+  assert.deepEqual(Media.slots.filter(({ image }) => image).map(({ id }) => id), ['emblem']);
+});
+
+test('quick-log presets validate, preserve order and log through normal XP and Undo rules', () => {
+  const initial = Store.read(memoryStorage(null));
+  const { extra } = initial;
+  assert.deepEqual(extra.preferences.presets, [15, 30, 60]);
+  for (const bad of [[], [1, 2], [1, 2, 3, 4], [1, 2, ''], [1, '2.5', 3], [1, 0, 3], [1, 2, 121], [1, '01', 2], [1, null, 3], [1, , 3]]) {
+    assert.throws(() => System.parsePresets(bad));
+  }
+  const ordinary = System.log(withSkill(), extra, 'one', extra.preferences.presets[0], firstDay);
+  assert.equal(ordinary.minutes, 15);
+  assert.equal(ordinary.xpDelta, 250n);
+  const prefs = System.withPreferences(ordinary.extra, { presets: System.parsePresets(['120', '20', '45']) });
+  assert.deepEqual(prefs.preferences.presets, [120, 20, 45]);
+  const log = System.log(ordinary.save, prefs, 'one', prefs.preferences.presets[2], firstDay);
+  const custom = System.log(log.save, log.extra, 'one', '7', firstDay);
+  assert.equal(custom.minutes, 7);
+  assert.equal(custom.xpDelta, 116n);
+  assert.equal(System.skillDayMinutes(custom.extra, firstDay, 'one'), 67n);
+  assert.equal(System.skillDayMinutes(System.undo(custom.save, custom.extra, 'one').extra, firstDay, 'one'), 60n);
+  assert.equal(System.withPreferences(custom.extra, { presets: System.defaultPresets }).preferences.presets[2], 60);
+});
+
+test('portable compact, collapsed, preset and haptic settings persist independently', () => {
+  const disk = memoryStorage();
+  const original = Store.read(disk);
+  assert.throws(() => System.withPreferences(original.extra, { compact: 'true' }));
+  const extra = System.withPreferences(original.extra, { compact: true, presets: [45, 1, 120], haptics: true });
+  const changed = Store.write(disk, original, { save: original.save, extra });
+  assert.equal(changed.rawCore, legacyJson);
+  assert.equal(Store.read(disk).extra.preferences.collapsed, false);
+  const toggled = System.withPreferences(changed.extra, { collapsed: true });
+  Store.write(disk, changed, { save: changed.save, extra: toggled });
+  const restored = System.readBackup(System.exportBackup(changed.save, toggled));
+  assert.deepEqual(restored.extra.preferences, Store.read(disk).extra.preferences);
+  assert.deepEqual(restored.extra.preferences.presets, [45, 1, 120]);
+  assert.equal(restored.extra.preferences.compact, true);
+  assert.equal(restored.extra.preferences.collapsed, true);
+  assert.equal(restored.extra.preferences.haptics, true);
+});
+
+test('backup metadata follows successful actions and stays outside progress and full backup formats', async () => {
+  const disk = memoryStorage();
+  const original = Store.read(disk);
+  const time = 1_800_000_000_000;
+  assert.equal(Store.lastBackup(disk), null);
+  for (const failure of [() => Promise.reject(new Error('clipboard denied')), () => { throw new Error('download failed'); }]) {
+    await assert.rejects(Store.backupAction(disk, failure, () => time));
+    assert.equal(Store.lastBackup(disk), null);
+  }
+  let complete;
+  const action = Store.backupAction(disk, () => new Promise((resolve) => { complete = resolve; }), () => time);
+  assert.equal(Store.lastBackup(disk), null);
+  complete();
+  await action;
+  assert.equal(Store.lastBackup(disk), time);
+  const log = Store.write(disk, original, System.log(original.save, original.extra, 'legacy-01', 15, firstDay));
+  assert.equal(Store.lastBackup(disk), time);
+  await assert.rejects(Store.backupAction(disk, () => Promise.reject(new Error('denied')), () => time + 30_000));
+  assert.equal(Store.lastBackup(disk), time);
+  await Store.backupAction(disk, () => {}, () => time + 60_000);
+  assert.equal(Store.lastBackup(disk), time + 60_000);
+  assert.ok(!System.exportBackup(log.save, log.extra).includes(String(time)));
+  assert.deepEqual(System.readBackup(System.exportBackup(log.save, log.extra)), { save: log.save, extra: log.extra });
+});
+
+test('per-skill days count consecutive and mixed logs, and Last Practiced follows undo across midnight', () => {
+  const save = Hunter.addSkill(withSkill(), 'two', 'AI 🤖');
+  const initial = System.newExtra();
+  assert.equal(System.lastPracticed(initial, save.skills[0], firstDay).label, 'Never practiced');
+  let next = System.log(save, initial, 'one', 20, firstDay);
+  assert.equal(System.lastPracticed(next.extra, next.save.skills[0], firstDay).label, 'Today');
+  next = System.log(next.save, next.extra, 'one', 25, firstDay);
+  next = System.log(next.save, next.extra, 'two', 30, firstDay);
+  assert.equal(System.dayMinutes(next.extra, firstDay), 75n);
+  assert.equal(System.skillDayMinutes(next.extra, firstDay, 'one'), 45n);
+  assert.equal(System.skillDayMinutes(next.extra, firstDay, 'two'), 30n);
+  assert.equal(System.lastPracticed(next.extra, next.save.skills[0], nextDay).label, 'Yesterday');
+  next = System.log(next.save, next.extra, 'one', 15, nextDay);
+  const undone = System.undo(next.save, next.extra, 'one');
+  assert.equal(System.skillDayMinutes(undone.extra, nextDay, 'one'), 0n);
+  assert.equal(System.skillDayMinutes(undone.extra, firstDay, 'one'), 45n);
+  assert.equal(System.lastPracticed(undone.extra, undone.save.skills[0], '2024-03-03').label, '3 days ago');
+  assert.equal(System.activity(undone.extra, nextDay).target, 120);
+});
+
+test('reports and filters keep stable-ID attribution through rename, deletion and backup', () => {
+  const original = Hunter.addSkill(withSkill(), 'two', 'AI');
+  const log = System.log(original, System.newExtra(), 'one', 90, firstDay);
+  const mixed = System.log(log.save, log.extra, 'two', 30, firstDay);
+  const renamed = Hunter.renameSkill(mixed.save, 'one', 'తెలుగు 🐉');
+  const deleted = System.remove(renamed, mixed.extra, 'two');
+  const restored = System.readBackup(System.exportBackup(deleted.save, deleted.extra));
+  assert.deepEqual(restored, deleted);
+  assert.equal(Hunter.overallMinutes(restored.save), 90n);
+  assert.deepEqual(System.activity(restored.extra, firstDay, 'one'), {
+    total: 120n, minutes: 90n, contributions: [['one', 90n], ['two', 30n]], unattributed: 0n, target: 120,
+  });
+  assert.equal(System.activity(restored.extra, firstDay, 'two').minutes, 30n);
+  assert.equal(System.activity(restored.extra, nextDay).target, null);
+});
+
+test('daily overflow is exact for completion, excess, Undo and totals beyond safe integers', () => {
+  const initial = Hunter.addSkill(withSkill(), 'two', 'AI');
+  const exact = System.log(initial, System.newExtra(), 'one', 120, firstDay);
+  const overflow = System.log(exact.save, exact.extra, 'two', 42, firstDay);
+  assert.equal(overflow.reward, null);
+  assert.deepEqual(System.dailyCompletion(System.dayMinutes(exact.extra, firstDay), 120n), { percent: 1000n, excess: 0n, reached: true });
+  assert.deepEqual(System.dailyCompletion(System.dayMinutes(overflow.extra, firstDay), 120n), { percent: 1350n, excess: 42n, reached: true });
+  assert.equal(System.dailyCompletion(195n, 120n).percent, 1625n);
+  assert.equal(System.dailyCompletion(10n ** 36n, 1n).percent, 10n ** 39n);
+  const undone = System.undo(overflow.save, overflow.extra, 'two');
+  assert.equal(System.dayMinutes(undone.extra, firstDay), 120n);
+  assert.equal(System.dayMinutes(undone.extra, nextDay), 0n);
+});
+
+test('target edits record the current date only and preserve historical targets and celebrations', () => {
+  const first = System.log(withSkill(), System.newExtra(), 'one', 105, firstDay);
+  const updated = System.withPreferences(first.extra, { dailyTarget: 60 }, nextDay);
+  assert.equal(System.activity(updated, firstDay).target, 120);
+  assert.equal(System.activity(updated, nextDay).target, 60);
+  assert.equal(System.activity(updated, nextDay).total, 0n);
+  const logged = System.log(first.save, updated, 'one', 65, nextDay);
+  assert.ok(logged.reward.events.some(({ kind }) => kind === 'daily'));
+  const raised = System.withPreferences(logged.extra, { dailyTarget: 80 }, nextDay);
+  assert.equal(System.activity(raised, nextDay).target, 80);
+  assert.deepEqual(System.dailyCompletion(System.dayMinutes(raised, nextDay), 80n), { percent: 813n, excess: 0n, reached: false });
+  const more = System.log(logged.save, raised, 'one', 15, nextDay);
+  assert.ok(!more.reward?.events.some(({ kind }) => kind === 'daily'));
+  assert.equal(System.activity(more.extra, firstDay).target, 120);
+});
+
+test('calendar and strip cover local dates across the new year and leap day', () => {
+  assert.deepEqual(System.datesEnding('2025-01-02', 7), [
+    '2024-12-27', '2024-12-28', '2024-12-29', '2024-12-30', '2024-12-31', '2025-01-01', '2025-01-02',
+  ]);
+  const calendar = System.datesEnding('2024-03-01', 365);
+  assert.equal(calendar.length, new Set(calendar).size);
+  assert.equal(calendar.length, 365);
+  assert.equal(calendar[0], '2023-03-03');
+  assert.deepEqual(calendar.slice(-3), ['2024-02-28', firstDay, nextDay]);
+  assert.equal(System.weekday(firstDay), 4);
+  assert.equal(System.weekday(nextDay), 5);
+  assert.deepEqual([0n, 1n, 40n, 80n, 120n, 900n].map((minutes) => System.intensity(minutes)), [0, 1, 2, 3, 4, 4]);
+  assert.equal(System.intensity(30n, 30), 4);
+});
+
+test('mastery contribution uses exact active minutes for zero, small and very large shares', () => {
+  assert.equal(System.percentTenths(0n, 0n), 0n);
+  assert.equal(System.percentTenths(1n, 100_000n), 0n);
+  const max = Number.MAX_SAFE_INTEGER;
+  const save = Hunter.importJson(JSON.stringify({ version: 1, soundEnabled: false, skills: [
+    { id: 'a', name: 'A', totalMinutes: max, lastLogMinutes: null },
+    { id: 'b', name: 'B', totalMinutes: max, lastLogMinutes: null },
+    { id: 'c', name: 'C', totalMinutes: 1, lastLogMinutes: null },
+  ] }));
+  assert.equal(System.percentTenths(BigInt(max), Hunter.overallMinutes(save)), 500n);
+  assert.equal(System.percentTenths(BigInt(max), Hunter.overallMinutes(Hunter.deleteSkill(save, 'b'))), 1000n);
+});
+
+test('haptics obey the preference, strongest event, cooldown, and browser availability', () => {
+  assert.equal(System.createHaptics({}).supported, false);
+  let time = 0;
+  const calls = [];
+  const haptics = System.createHaptics({ vibrate: (pattern) => calls.push(pattern) }, () => time);
+  const levelAndDaily = { effect: 'daily', events: [{ kind: 'level' }, { kind: 'daily' }] };
+  const monarch = { effect: 'monarch', events: [{ kind: 'rank' }, { kind: 'level' }] };
+  haptics.play(false, null);
+  haptics.play(true, System.preview('monarch'));
+  haptics.play(true, null);
+  haptics.play(true, null);
+  haptics.play(true, levelAndDaily);
+  haptics.play(true, monarch);
+  haptics.play(true, levelAndDaily);
+  time += 200;
+  haptics.play(true, null);
+  assert.deepEqual(calls, [12, [20, 35, 25], [30, 45, 40], 12]);
+  assert.doesNotThrow(() => System.createHaptics({ vibrate() { throw new Error('Unavailable'); } }).play(true, null));
 });
