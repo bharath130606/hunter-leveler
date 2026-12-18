@@ -1,23 +1,32 @@
-# Hunter System v1.0
+# Hunter System v1.0.1
 
 A browser-based practice tracker with exact XP, levels, ranks, and 200 titles. Progress continues past 10,000 hours.
 
 ## Use the dashboard
 
-- Add a skill or load the optional starter skills. Log 15, 30, 60, or 1–120 custom minutes. **Undo** reverses the last log for that skill once, even after reloading. **Manage** lets you rename, pin, reorder, or delete a skill.
-- Edit your Hunter name in **Status**. Open **Settings** to change the theme, sound, volume, or daily target. The default target is 120 minutes, and normal logs count automatically using the local date at the time of practice.
-- Open **Hunter archives** for the Title Codex, Rank Roadmap, Hunter Records, and Mastery Breakdown. Daily records start with activity logged in v1. Deleting a skill removes its lifetime total from Overall Hunter and keeps the practice in your daily records.
+- Add a skill or load the optional starter skills. The three quick-log buttons default to 15, 30, and 60 minutes. In **Settings → Quick-Log Presets**, choose three distinct durations from 1–120 minutes or reset the defaults. **Custom** still accepts any whole duration in that range. **Undo** reverses the last log for a skill once, even after reloading. **Manage** lets you rename, pin, reorder, or delete a skill.
+- Each skill shows today's recorded duration and its last known practice date. **Compact Cards** reduces card spacing. The control in **Status** collapses the Hunter profile to its name, level, rank, and XP. Both display preferences persist independently.
+- **Daily Quest** shows the last seven local calendar days and gives the full completion percentage and excess time once the goal is reached. The default target is 120 minutes. Optional **Haptic Feedback** runs on eligible logs independently of sound. It starts off and is unavailable in browsers without vibration support.
+- Open **Hunter archives → Hunter Records** or use **Calendar** beside the seven-day strip. Hunter Calendar shows 365 days of recorded practice, with an Overall Hunter view and a filter for each active skill. Select a day for its Daily Battle Report. Tab into the calendar and use the arrow keys to move between days. **Mastery Breakdown** shows each active skill's share of lifetime practice alongside the existing radar chart.
+
+## How historical activity is reported
+
+v1.0 records retain their original daily totals and any skill minutes verified by dated Undo information. The rest appears as **Unattributed practice**. Skill filters mark days with missing attribution, and a skill with lifetime minutes but no dated activity shows **Unknown** for Last Practiced. Renames carry through to historical reports. Deleting a skill removes its lifetime minutes from Overall Hunter and leaves its dated contributions under **Deleted skill** in reports.
+
+The report uses the target last recorded for the selected date when logging practice or setting that day's goal. Older dates with no recorded target show **Unknown**. The calendar uses a 120-minute intensity scale for those dates. Goal changes apply to the current day's display. The original once-per-day celebration rule still applies.
 
 ## Backups and privacy
 
 | Transfer | Data carried |
 | --- | --- |
 | **Save Code** or **Export JSON** | v0.1-compatible progress, including skill IDs, names, exact minutes, last undoable logs, and sound on/off |
-| **Export full backup** | Progress plus daily activity, daily undo dates, celebration history, pinning, order, theme, volume, daily target, and Hunter name |
+| **Export full backup** | Progress plus daily totals, recorded per-skill activity, historical targets, daily undo dates, celebration history, pins, order, and portable Settings preferences |
 
-**Import JSON** accepts either format. Review and confirm the replacement before importing. Restoring v0.1 progress clears current daily activity and skill ordering while keeping Hunter preferences. Legacy undo still works without adding daily history. Back up before clearing browser data, moving devices, or editing the same save in the old app.
+**Import JSON** accepts v0.1 progress JSON, v1.0 full backups (format version 1), and v1.0.1 full backups (format version 2). Review and confirm the replacement before importing. Restoring a v0.1 Save Code or JSON replaces progress and clears daily history, pins, and ordering. It keeps this device's current preferences. Legacy Undo can still reverse the latest lifetime log. Back up before clearing browser data, moving devices, or editing the same save in the old app.
 
-Practice and preferences live in this browser's local storage. Optional MP3/WAV effects and PNG/JPEG/WebP emblems stay in IndexedDB on this device and are excluded from every backup. The app has no accounts, backend, analytics, or third-party requests. Orbitron, Rajdhani, and Share Tech Mono ship with their SIL Open Font Licenses and have system fallbacks.
+**Last backup** is device-local. It records a successful Save Code clipboard write or a browser download request for either JSON export. A requested download may still be discarded by the browser or user. The timestamp stays outside portable backups.
+
+**Settings → Private media** accepts MP3/WAV files for XP Gain, Level Up, Rank Up, HUD Click, Daily Quest, New Title, and Monarch, plus a PNG/JPEG/WebP Hunter emblem. Preview, replace, or remove custom sound files from the same section. The files stay in this browser's IndexedDB and every backup excludes them. Practice and preferences live in local storage. The app has no accounts, backend, analytics, or third-party requests. Orbitron, Rajdhani, and Share Tech Mono ship with their SIL Open Font Licenses and have system fallbacks.
 
 ## Run and deploy
 

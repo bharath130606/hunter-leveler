@@ -3,7 +3,7 @@
 (() => {
   const System = HunterSystem;
   const Store = HunterStorage;
-  const { el, button, icon, number, hours, remaining, dateText, field, meter, renderProgress } = HunterViews;
+  const { el, button, icon, number, hours, remaining, compactDuration, percent, dayLabel, dateText, field, meter, renderProgress } = HunterViews;
   const byId = (id) => document.getElementById(id);
   const storage = {
     getItem: (key) => window.localStorage.getItem(key),
@@ -23,7 +23,10 @@
   const ambient = HunterMana.attach(byId('mana'));
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const media = HunterMedia.create();
-  const audio = HunterAudio.create((kind) => media.get(kind)?.blob);
+  const audio = HunterAudio.create((kind) => media.get(kind)?.blob, media.ready);
+  const haptics = System.createHaptics(navigator);
+  const week = Array.from({ length: 7 }, () => el('li', 'activity-cell'));
+  byId('quest-week').append(...week);
 
   let state = Store.read(storage);
   let today = System.dateKey();
@@ -33,6 +36,8 @@
   let emblemBlob;
   let emblemUrl;
   let lastOverall;
+  let lastPresets;
+  let refreshRecords;
 
   function feedback(node, message = '', error = false, announceOnly = false) {
     node.textContent = message;
@@ -65,6 +70,8 @@
     if (key !== today) {
       today = key;
       renderDaily();
+      for (const skill of state.save.skills) renderSkillActivity(cards.get(skill.id), skill);
+      refreshRecords?.();
     }
     clearTimeout(dateCheck);
     if (!document.hidden) {
@@ -77,29 +84,66 @@
   function renderDaily() {
     const minutes = System.dayMinutes(state.extra, today);
     const target = BigInt(state.extra.preferences.dailyTarget);
+    const completion = System.dailyCompletion(minutes, target);
     const date = byId('today-date');
     date.dateTime = today;
     date.textContent = dateText(today);
     byId('today-time').textContent = '+' + hours(minutes);
     byId('target-time').textContent = hours(target) + ' target';
-    byId('target-left').textContent = minutes >= target ? 'Target reached' : remaining(target - minutes) + ' to go';
-    meter(overall.querySelector('.quest-meter'), minutes >= target ? target : minutes, target, hours(minutes) + ' of ' + hours(target));
+    const detail = completion.reached ? percent(completion.percent) + (completion.excess
+      ? ' · +' + compactDuration(completion.excess) + ' beyond target' : ' · Target reached')
+      : remaining(target - minutes) + ' to go';
+    byId('target-left').textContent = detail;
+    meter(overall.querySelector('.quest-meter'), completion.reached ? target : minutes, target,
+      compactDuration(minutes) + ' of ' + compactDuration(target) + ' · ' + percent(completion.percent));
+    System.datesEnding(today, week.length).forEach((key, index) => {
+      const cell = week[index];
+      const recorded = System.dayMinutes(state.extra, key);
+      const label = dayLabel(key, recorded);
+      cell.title = label;
+      cell.setAttribute('aria-label', label);
+      cell.dataset.intensity = System.intensity(recorded, state.extra.practice[key]?.target);
+      if (key === today) cell.setAttribute('aria-current', 'date');
+      else cell.removeAttribute('aria-current');
+    });
+  }
+
+  function renderSkillActivity(card, skill) {
+    const last = System.lastPracticed(state.extra, skill, today);
+    field(card, 'today', 'Today +' + compactDuration(System.skillDayMinutes(state.extra, today, skill.id)));
+    field(card, 'last-practiced', last.label || dateText(last.date, true));
+  }
+
+  function renderStatus(collapsed, name) {
+    const toggle = byId('toggle-status');
+    const label = (collapsed ? 'Expand' : 'Collapse') + ' Hunter status';
+    overall.toggleAttribute('data-collapsed', collapsed);
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    byId('status-profile').inert = collapsed;
+    byId('status-awakening').inert = collapsed;
+    byId('hunter-name').textContent = name;
+    byId('summary-name').textContent = name;
+    byId('summary-level').textContent = overall.querySelector('[data-field="level"]').textContent;
+    byId('summary-name').parentElement.hidden = !collapsed;
   }
 
   function render() {
     const { save, extra, coreInvalid } = state;
-    const { theme, hunterName, volume } = extra.preferences;
+    const { theme, hunterName, volume, compact, collapsed, presets } = extra.preferences;
     if (root.dataset.theme !== theme) {
       root.dataset.theme = theme;
       document.querySelector('[name="theme-color"]').content = theme === 'blue' ? '#030b18' : '#090411';
       ambient.refresh();
     }
-    byId('hunter-name').textContent = hunterName;
+    grid.toggleAttribute('data-compact', compact);
     const minutes = Hunter.overallMinutes(save);
     if (minutes !== lastOverall) {
       renderProgress(overall, minutes);
       lastOverall = minutes;
     }
+    renderStatus(collapsed, hunterName);
     renderDaily();
     audio.configure(save.soundEnabled, volume);
     byId('sound').querySelector('span').textContent = save.soundEnabled ? 'Sound On' : 'Sound Off';
@@ -121,12 +165,21 @@
     System.orderedSkills(save, extra).forEach((skill, index) => {
       const { id, name, totalMinutes, lastLogMinutes } = skill;
       let card = cards.get(id);
+      const newCard = !card;
       if (!card) {
         card = byId('skill-template').content.firstElementChild.cloneNode(true);
         card.dataset.id = id;
         cards.set(id, card);
       }
       if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] ?? null);
+      if (newCard || lastPresets !== presets) {
+        card.querySelectorAll('[data-preset]').forEach((control, index) => {
+          const minutes = presets[index];
+          control.dataset.minutes = minutes;
+          control.textContent = '+' + (minutes % 60 === 0 ? compactDuration(minutes) : minutes + 'm');
+          control.setAttribute('aria-label', 'Log ' + minutes + ' minutes');
+        });
+      }
       if (cardData.get(card) !== skill) {
         field(card, 'name', name);
         card.setAttribute('aria-label', name);
@@ -135,13 +188,16 @@
         card.querySelector('[data-action="undo"]').disabled = lastLogMinutes === null;
         cardData.set(card, skill);
       }
+      renderSkillActivity(card, skill);
       card.querySelector('.pin-indicator').toggleAttribute('hidden', !pinned.has(id));
       card.querySelector('.pin-indicator').parentElement.title = pinned.has(id) ? 'Pinned skill' : '';
     });
+    lastPresets = presets;
   }
 
   function commit(change, { replace = false, notice = '', announceOnly = false } = {}) {
     return Store.exclusive(navigator.locks, () => {
+      refreshDay();
       const result = change(state.save, state.extra);
       state = Store.write(storage, state, result, { replace });
       warn('');
@@ -152,7 +208,7 @@
   }
 
   function preferences(updates) {
-    return commit((save, extra) => ({ save, extra: System.withPreferences(extra, updates) }));
+    return commit((save, extra) => ({ save, extra: System.withPreferences(extra, updates, today) }));
   }
 
   function hudClick() {
@@ -185,6 +241,7 @@
     if (reward) dialog.dataset.effect = reward.effect;
     else delete dialog.dataset.effect;
     rewardBack = back;
+    refreshRecords = undefined;
     dialogBody.replaceChildren(content);
     feedback(dialogStatus);
     if (!dialog.open) {
@@ -209,6 +266,7 @@
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     rewardBack = undefined;
+    refreshRecords = undefined;
     const target = returnFocus?.isConnected && !returnFocus.closest('[hidden]') && !returnFocus.disabled ? returnFocus : byId('add');
     target.focus({ preventScroll: true });
   });
@@ -319,12 +377,15 @@
     for (const animation of pop.getAnimations()) animation.cancel();
     pop.textContent = '+' + number.format(delta) + ' XP';
     pop.hidden = false;
-    pop.animate([
-      { opacity: .2, transform: 'translateY(4px)' },
-      { opacity: 1, transform: 'translateY(-10px)', offset: .18 },
-      { opacity: 1, transform: 'translateY(-17px)', offset: .65 },
-      { opacity: 0, transform: 'translateY(-25px)' },
-    ], { duration: 810, easing: 'ease-out' }).onfinish = () => { pop.hidden = true; };
+    const animation = pop.animate([
+      { opacity: .2, transform: 'translateY(7px)' },
+      { opacity: 1, transform: 'translateY(0)', offset: .18 },
+      { opacity: 1, transform: 'translateY(-3px)', offset: .65 },
+      { opacity: 0, transform: 'translateY(-7px)' },
+    ], { duration: 810, easing: 'ease-out' });
+    animation.onfinish = () => {
+      if (pop.getAnimations().every((active) => active === animation)) pop.hidden = true;
+    };
     for (const node of [card.querySelector('.xp .meter'), overall.querySelector('.xp .meter')]) {
       for (const animation of node.getAnimations()) animation.cancel();
       node.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(1.8)', offset: .2 }, { filter: 'brightness(1)' }], 575);
@@ -334,14 +395,14 @@
 
   async function log(skill, input, trigger) {
     if (state.save.soundEnabled) audio.arm();
-    const result = await commit((save, extra) => System.log(save, extra, skill.id, input, System.dateKey()));
-    refreshDay();
+    const result = await commit((save, extra) => System.log(save, extra, skill.id, input, today));
+    haptics.play(state.extra.preferences.haptics, result.reward);
     feedback(status, 'Logged ' + remaining(result.minutes) + ' for ' + skill.name + '. +' + number.format(result.xpDelta) + ' XP.', false, true);
     logEffect(cards.get(skill.id), result.xpDelta, trigger);
     if (result.reward) {
       showReward(result.reward, skill.name, trigger);
     } else {
-      if (dialog.open) dismiss();
+      if (trigger.dataset.action === 'custom' && dialog.open && !dialog.classList.contains('reward')) dismiss();
       void audio.play('xp');
     }
   }
@@ -432,17 +493,36 @@
     content.setAttribute('aria-label', 'Hunter archives');
     for (const [title, getContent] of [
       ['Title Codex & Rank Roadmap', () => HunterViews.codex(state.save)],
-      ['Hunter Records', () => HunterViews.records(state.extra, System.dateKey())],
+      ['Hunter Records', openRecords],
       ['Mastery Breakdown', () => HunterViews.mastery(state.save)],
     ]) {
       const entry = button(title, () => {
         hudClick();
-        openDialog(title, getContent(), { wide: true });
+        if (getContent === openRecords) openRecords();
+        else openDialog(title, getContent(), { wide: true });
       });
       entry.append(icon('arrow'));
       content.append(entry);
     }
     openDialog('Hunter archives', content, { trigger, focus: content.firstElementChild });
+  }
+
+  function openRecords(trigger) {
+    refreshDay();
+    const content = el('div');
+    function renderRecords() {
+      const picker = content.querySelector('.calendar-picker select');
+      const day = content.querySelector('.calendar-day[aria-pressed="true"]');
+      const focus = content.contains(document.activeElement) ? document.activeElement : null;
+      const calendar = HunterViews.calendar(state.save, state.extra, today, picker?.value, day?.dataset.date);
+      content.replaceChildren(HunterViews.records(state.extra, today), calendar.node);
+      calendar.reveal();
+      if (focus === picker) calendar.select.focus({ preventScroll: true });
+      else if (focus?.classList.contains('calendar-day')) calendar.selected().focus({ preventScroll: true });
+    }
+    openDialog('Hunter Records', content, { trigger, wide: true });
+    renderRecords();
+    refreshRecords = renderRecords;
   }
 
   function syncEmblem() {
@@ -481,6 +561,7 @@
       const row = el('div', 'media-row');
       const info = el('div', 'media-info');
       const name = el('small');
+      name.dir = 'auto';
       info.append(el('strong', '', slot.label), name);
       const input = el('input');
       input.type = 'file';
@@ -638,24 +719,81 @@
     });
     daily.append(el('h3', '', 'Daily Quest'), targetForm);
 
+    const presetSection = el('details', 'settings-block drawer');
+    const presetForm = el('form');
+    const presetFields = el('div', 'preset-fields');
+    const presetActions = el('div', 'choice-row');
+    const presetInputs = System.defaultPresets.map((_, index) => {
+      const label = el('label', 'field', 'Preset ' + (index + 1));
+      const input = el('input');
+      input.inputMode = 'numeric';
+      input.value = state.extra.preferences.presets[index];
+      label.append(input);
+      presetFields.append(label);
+      return input;
+    });
+    async function savePresets(values) {
+      const presets = System.parsePresets(values);
+      await preferences({ presets });
+      presetInputs.forEach((input, index) => { input.value = presets[index]; });
+      feedback(dialogStatus, 'Quick-log presets saved.');
+    }
+    presetForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      run(() => savePresets(presetInputs.map((input) => input.value)));
+    });
+    const presetSubmit = el('button', '', 'Save presets');
+    presetSubmit.type = 'submit';
+    presetActions.append(presetSubmit, button('Reset to Defaults', () => run(() => savePresets(System.defaultPresets))));
+    presetForm.append(el('p', 'view-detail', 'Choose three different durations from 1 to 120 minutes.'), presetFields, presetActions);
+    presetSection.append(el('summary', '', 'Quick-Log Presets'), presetForm);
+
+    const modes = el('div', 'settings-block choice-row mode-settings');
+    for (const [key, label, available] of [
+      ['compact', 'Compact Cards', true], ['haptics', 'Haptic Feedback', haptics.supported],
+    ]) {
+      const stateLabel = el('span');
+      stateLabel.setAttribute('aria-hidden', String(available));
+      const toggle = button(label, () => run(async () => {
+        await preferences({ [key]: !state.extra.preferences[key] });
+        update();
+      }));
+      function update() {
+        const enabled = available && state.extra.preferences[key];
+        toggle.setAttribute('aria-pressed', String(enabled));
+        stateLabel.textContent = available ? enabled ? 'On' : 'Off' : 'Unavailable';
+      }
+      toggle.disabled = !available;
+      toggle.append(stateLabel);
+      update();
+      modes.append(toggle);
+    }
+
     const fx = el('details', 'settings-block drawer');
     fx.open = fxOpen;
     fx.append(el('summary', '', 'FX Preview'), el('p', '', 'Play sample effects without changing your save.'));
     const triggers = el('div', 'choice-row');
     let focus;
     for (const [kind, label] of [
-      ['level', 'Level Up'], ['rank', 'Rank Up'], ['title', 'New Title'], ['daily', 'Daily Quest'], ['monarch', 'Monarch'],
+      ['xp', 'XP Gain'], ['level', 'Level Up'], ['rank', 'Rank Up'], ['title', 'New Title'], ['daily', 'Daily Quest'], ['monarch', 'Monarch'],
     ]) {
-      const item = button(label, () => {
+      const item = button(label, async () => {
         if (state.save.soundEnabled) audio.arm();
-        showReward(System.preview(kind), '', undefined, () => openSettings(trigger, true, kind));
+        if (kind !== 'xp') {
+          showReward(System.preview(kind), '', undefined, () => openSettings(trigger, true, kind));
+          return;
+        }
+        const result = await audio.play(kind, { interrupt: true });
+        if (item.isConnected) feedback(dialogStatus, {
+          custom: 'Playing custom sound.', 'built-in': 'Playing built-in sound.',
+        }[result] ?? (!state.save.soundEnabled || !state.extra.preferences.volume ? 'Sound is muted.' : 'Audio playback is unavailable.'));
       });
       if (kind === previewFocus) focus = item;
       triggers.append(item);
     }
     fx.append(triggers);
 
-    view.append(theme, sound, daily, mediaSettings(), fx);
+    view.append(theme, sound, daily, modes, presetSection, mediaSettings(), fx);
     openDialog('Settings', view, { trigger, focus });
   }
 
@@ -664,8 +802,8 @@
     const summary = 'Replace current progress with ' + count + (count === 1 ? ' skill' : ' skills')
       + ' and ' + hours(Hunter.overallMinutes(incoming.save)) + ' of practice? ';
     const effect = incoming.extra
-      ? 'This full backup also replaces your daily activity, records, Hunter name, theme, volume, target, and skill ordering.'
-      : 'This v0.1 transfer clears daily activity, records, and skill ordering. Your Hunter name, theme, volume, and daily target stay on this device.';
+      ? 'This full backup also replaces your daily activity, records, skill ordering, and portable preferences.'
+      : 'This v0.1 transfer clears daily activity, records, pins, and skill ordering. This device keeps its current preferences.';
     confirmDialog('Replace current save?', summary + effect + ' Private media stays on this device.',
       'Replace save', async () => {
         await commit((_save, extra) => ({ save: incoming.save, extra: incoming.extra ?? System.newExtra(extra.preferences) }),
@@ -679,19 +817,39 @@
     const download = el('a');
     download.href = url;
     download.download = name;
-    download.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try { download.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
   }
 
   function backup(trigger) {
     const view = el('div');
+    const latest = el('p', 'view-detail backup-latest');
+    function showLastBackup() {
+      const timestamp = Store.lastBackup(storage);
+      const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+      const relative = new Intl.RelativeTimeFormat('en');
+      latest.textContent = !timestamp ? 'Never backed up' : 'Last backup: ' + (!minutes ? 'Just now'
+        : minutes < 60 ? relative.format(-minutes, 'minute')
+          : minutes < 1440 ? relative.format(-Math.floor(minutes / 60), 'hour')
+            : relative.format(-Math.floor(minutes / 1440), 'day'));
+      latest.title = timestamp ? new Date(timestamp).toLocaleString() : '';
+    }
+    async function exportJson(name, text) {
+      await Store.backupAction(storage, () => downloadJson(name, text));
+      if (latest.isConnected) {
+        showLastBackup();
+        feedback(dialogStatus, 'Download requested.');
+      }
+    }
     const compatible = el('section', 'backup-block');
     const legacyActions = el('div', 'choice-row');
     const copy = button('Copy Save Code', async () => {
       const code = Hunter.encodeSave(state.save);
       try {
-        await navigator.clipboard.writeText(code);
-        if (copy.isConnected) feedback(dialogStatus, 'Save code copied.');
+        await Store.backupAction(storage, () => navigator.clipboard.writeText(code));
+        if (copy.isConnected) {
+          showLastBackup();
+          feedback(dialogStatus, 'Save code copied.');
+        }
       } catch {
         if (!copy.isConnected) return;
         const input = el('textarea');
@@ -726,7 +884,7 @@
         submit: (code) => reviewImport({ save: Hunter.decodeSave(code), extra: null }),
       });
     });
-    const legacyExport = button('Export JSON', () => downloadJson('hunter-system-save.json', Hunter.exportJson(state.save)));
+    const legacyExport = button('Export JSON', () => run(() => exportJson('hunter-system-save.json', Hunter.exportJson(state.save))));
     legacyActions.append(copy, paste, legacyExport);
     compatible.append(el('h3', '', 'v0.1-compatible transfer'),
       el('p', 'view-detail', 'Transfers skill IDs, names, minutes, last undoable logs, and sound on/off.'));
@@ -734,7 +892,7 @@
 
     const full = el('section', 'backup-block');
     const fullActions = el('div', 'choice-row');
-    const fullExport = button('Export full backup', () => downloadJson('hunter-system-v1-backup.json', System.exportBackup(state.save, state.extra)));
+    const fullExport = button('Export full backup', () => run(() => exportJson('hunter-system-v1.0.1-backup.json', System.exportBackup(state.save, state.extra))));
     const file = el('input');
     file.type = 'file';
     file.accept = '.json,application/json';
@@ -749,7 +907,7 @@
       if (file.isConnected) reviewImport(incoming);
     }));
     fullActions.append(fullExport, importJson);
-    full.append(el('h3', '', 'Full v1 backup'),
+    full.append(el('h3', '', 'Full backup'),
       el('p', 'view-detail', 'Adds daily activity, records, and portable preferences. Import JSON accepts either format. All transfers exclude private media.'),
       fullActions, file);
 
@@ -763,8 +921,10 @@
         dismiss();
       }, undefined, true), 'danger'));
     for (const control of [copy, legacyExport, fullExport]) control.disabled = state.coreInvalid;
-    reset.hidden = state.coreInvalid;
-    view.append(compatible, full, reset);
+    fullExport.disabled ||= state.extraInvalid;
+    reset.hidden = state.coreInvalid || state.extraInvalid;
+    showLastBackup();
+    view.append(latest, compatible, full, reset);
     openDialog('Sync / Backup', view, { trigger, focus: state.coreInvalid ? importJson : copy });
     if (state.coreInvalid) feedback(dialogStatus, 'Restore a backup to replace the unreadable local save.', true);
   }
@@ -780,9 +940,11 @@
   entry('empty-add', nameDialog);
   entry('edit-hunter', hunterNameDialog);
   entry('archives', archives);
+  entry('calendar', openRecords);
   entry('settings', openSettings);
   entry('backup', backup);
   byId('sound').addEventListener('click', () => run(toggleSound));
+  byId('toggle-status').addEventListener('click', () => run(() => preferences({ collapsed: !state.extra.preferences.collapsed })));
   byId('reload').addEventListener('click', () => window.location.reload());
   byId('starter').addEventListener('click', () => run(async () => {
     if (state.save.skills.length) return;

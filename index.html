@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#030b18">
-  <title>Hunter System v1.0</title>
+  <title>Hunter System v1.0.1</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script src="./titles.js" defer></script>
@@ -33,6 +33,7 @@
     <symbol id="undo-icon" viewBox="0 0 20 20"><path d="m7 4-4 4 4 4M3 8h9a4 4 0 0 1 0 8h-2"/></symbol>
     <symbol id="pin-icon" viewBox="0 0 20 20"><path d="m12 3 5 5-3 1-2 4-5-5 4-2zM9.5 10.5 4 16"/></symbol>
     <symbol id="arrow-icon" viewBox="0 0 20 20"><path d="M3 10h13m-5-5 5 5-5 5"/></symbol>
+    <symbol id="chevron-icon" viewBox="0 0 20 20"><path d="m5 12 5-5 5 5"/></symbol>
     <symbol id="quest-icon" viewBox="0 0 20 20"><path d="m10 2 8 8-8 8-8-8zM10 6l4 4-4 4-4-4z"/></symbol>
     <symbol id="close-icon" viewBox="0 0 20 20"><path d="m5 5 10 10m0-10L5 15"/></symbol>
   </svg>
@@ -63,30 +64,43 @@
         <div class="hero-main">
           <div class="panel-heading">
             <h2 class="panel-label" id="overall-title">[ STATUS ]<span class="sr-only"> Overall Hunter</span></h2>
-            <span class="rank" data-field="rank"></span>
+            <div class="status-controls">
+              <span class="rank" data-field="rank"></span>
+              <button type="button" id="toggle-status" class="icon-button" aria-expanded="true" aria-controls="status-profile status-awakening" aria-label="Collapse Hunter status"><svg class="icon" aria-hidden="true"><use href="#chevron-icon"></use></svg></button>
+            </div>
           </div>
-          <div class="hero-profile">
-            <div class="emblem">
-              <svg class="crest" aria-hidden="true"><use class="crest-ref" href="./crests.svg#e"></use></svg>
-              <img id="custom-emblem" alt="Custom Hunter emblem" hidden>
-            </div>
-            <div class="profile-data">
-              <div class="hunter-line">
-                <span id="hunter-name" class="hunter-name" dir="auto"></span>
-                <button type="button" id="edit-hunter" class="icon-button" aria-label="Rename Hunter"><svg class="icon" aria-hidden="true"><use href="#edit-icon"></use></svg></button>
+          <div class="status-detail" id="status-profile">
+            <div>
+              <div class="hero-profile">
+                <div class="emblem">
+                  <svg class="crest" aria-hidden="true"><use class="crest-ref" href="./crests.svg#e"></use></svg>
+                  <img id="custom-emblem" alt="Custom Hunter emblem" hidden>
+                </div>
+                <div class="profile-data">
+                  <div class="hunter-line">
+                    <span id="hunter-name" class="hunter-name" dir="auto"></span>
+                    <button type="button" id="edit-hunter" class="icon-button" aria-label="Rename Hunter"><svg class="icon" aria-hidden="true"><use href="#edit-icon"></use></svg></button>
+                  </div>
+                  <p class="title" data-field="title"></p>
+                  <dl class="stats">
+                    <div><dt>Overall level</dt><dd class="level" data-field="level"></dd></div>
+                    <div><dt>Practice time</dt><dd class="time" data-field="hours"></dd></div>
+                  </dl>
+                </div>
               </div>
-              <p class="title" data-field="title"></p>
-              <dl class="stats">
-                <div><dt>Overall level</dt><dd class="level" data-field="level"></dd></div>
-                <div><dt>Practice time</dt><dd class="time" data-field="hours"></dd></div>
-              </dl>
             </div>
+          </div>
+          <div class="status-summary" hidden>
+            <strong id="summary-name" dir="auto"></strong>
+            <span>Overall level <b id="summary-level"></b></span>
           </div>
           <div class="xp">
             <div class="xp-caption"><span>Level XP</span><span data-field="xp"></span></div>
             <div class="meter" role="progressbar" aria-label="Overall Hunter current level XP" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
           </div>
-          <p class="awakening"><span>Next Awakening</span> <strong data-field="next"></strong></p>
+          <div class="status-detail" id="status-awakening">
+            <div><p class="awakening"><span>Next Awakening</span> <strong data-field="next"></strong></p></div>
+          </div>
         </div>
 
         <section class="quest" aria-labelledby="quest-title">
@@ -100,6 +114,10 @@
             <p id="today-time" class="quest-time"></p>
             <div class="meter quest-meter" role="progressbar" aria-label="Daily practice target" aria-valuemin="0" aria-valuemax="120" aria-valuenow="0"><span class="meter-fill"></span></div>
             <p class="quest-detail"><span id="target-time"></span><span id="target-left"></span></p>
+            <div class="quest-week">
+              <ul id="quest-week" class="activity-strip" role="list" aria-label="Last seven days of practice"></ul>
+              <button type="button" id="calendar" class="text-button" aria-label="Open Hunter Calendar">Calendar <svg class="icon" aria-hidden="true"><use href="#arrow-icon"></use></svg></button>
+            </div>
           </div>
         </section>
       </section>
@@ -123,7 +141,7 @@
         </div>
       </section>
     </main>
-    <footer class="footer"><span>HUNTER SYSTEM / v1.0</span><span><i aria-hidden="true"></i> Local save</span></footer>
+    <footer class="footer"><span>HUNTER SYSTEM / v1.0.1</span><span><i aria-hidden="true"></i> Local save</span></footer>
   </div>
 
   <template id="skill-template">
@@ -143,17 +161,18 @@
       <div class="xp">
         <div class="xp-caption"><span>Level XP</span><span data-field="xp"></span></div>
         <div class="meter" role="progressbar" aria-label="Current level XP" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
-        <output class="xp-float" aria-hidden="true" hidden></output>
       </div>
       <div class="quick-log" aria-label="Quick log" role="group">
-        <button type="button" data-minutes="15">+15m</button>
-        <button type="button" data-minutes="30">+30m</button>
-        <button type="button" data-minutes="60">+1h</button>
+        <button type="button" data-preset="0"></button>
+        <button type="button" data-preset="1"></button>
+        <button type="button" data-preset="2"></button>
         <button type="button" data-action="custom">Custom</button>
       </div>
+      <p class="skill-activity"><strong data-field="today"></strong><span>Last practiced <span data-field="last-practiced"></span></span></p>
       <p class="awakening"><span>Next Awakening</span> <strong data-field="next"></strong></p>
       <div class="skill-actions">
         <button type="button" class="text-button" data-action="undo"><svg class="icon" aria-hidden="true"><use href="#undo-icon"></use></svg> Undo</button>
+        <span class="xp-float-slot"><output class="xp-float" aria-hidden="true" hidden></output></span>
         <button type="button" class="text-button" data-action="manage"><svg class="icon pin-indicator" aria-hidden="true" hidden><use href="#pin-icon"></use></svg><span>Manage</span></button>
       </div>
     </article>
