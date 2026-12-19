@@ -28,7 +28,17 @@ The report uses the target last recorded for the selected date when logging prac
 
 **Last backup** is device-local. It records a successful Save Code clipboard write or a browser download request for either JSON export. A requested download may still be discarded by the browser or user. The timestamp stays outside portable backups.
 
-**Settings → Private media** accepts MP3/WAV files for XP Gain, Level Up, Rank Up, HUD Click, Daily Quest, New Title, and Monarch, plus a PNG/JPEG/WebP Hunter emblem. Preview, replace, or remove custom sound files from the same section. The files stay in this browser's IndexedDB and every backup excludes them. Practice and preferences live in local storage. The app has no accounts, backend, analytics, or third-party requests. Orbitron, Rajdhani, and Share Tech Mono ship with their SIL Open Font Licenses and have system fallbacks.
+**Settings → Private media** accepts MP3/WAV files for XP Gain, Level Up, Rank Up, HUD Click, Daily Quest, New Title, and Monarch, plus a PNG/JPEG/WebP Hunter emblem. Preview, replace, or remove custom sound files from the same section. The files stay in this browser's IndexedDB and every backup excludes them. Practice and preferences live in local storage. The app has no accounts, backend, or analytics. It contacts GitHub only when you use optional Gist sync. Orbitron, Rajdhani, and Share Tech Mono ship with their SIL Open Font Licenses and have system fallbacks.
+
+### Optional Private GitHub Gist Sync
+
+1. In GitHub, create a fine-grained personal access token with **Account permissions → Gists → Read and write**.
+2. Open **Backup → Cloud Sync (GitHub Gist)**, enter the token, and select **Create Private Gist & Connect**. GitHub calls this a *secret Gist*. Anyone with its URL can read it, so keep the ID and URL private.
+3. On another device, enter a token with access to that Gist and paste its ID or URL. Select **Connect & Sync**. If both copies have data, export a full backup first and choose which copy to keep.
+
+Sync carries the Full v2 backup, including skills, preferences, and calendar history. Private media, sync credentials, and device-only settings stay in the browser. **Auto-sync on changes** starts enabled. Turn it off to sync only with **Sync Now**. **Disconnect** clears the connection on this device and keeps both saves.
+
+Sync retains all activity that fits in the single 1 MB Gist file. If the file exceeds the limit or GitHub returns truncated data, the app keeps the local save and reports the problem. Download periodic **full backups** for long-term storage and keep copies outside the browser. Avoid editing two devices at once. GitHub’s Gist API uses separate version checks and uploads, and Gist Revisions can help recover an overlapping write.
 
 ## Run and deploy
 

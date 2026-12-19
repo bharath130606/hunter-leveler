@@ -8,6 +8,7 @@ const titles = require('../titles.js');
 const System = require('../system.js');
 const Store = require('../storage.js');
 const Media = require('../media.js');
+const Gist = require('../gist-sync.js');
 
 function withSkill(name = 'Typing') {
   return Hunter.addSkill(Hunter.emptySave(), 'one', name);
@@ -943,4 +944,212 @@ test('haptics obey the preference, strongest event, cooldown, and browser availa
   haptics.play(true, null);
   assert.deepEqual(calls, [12, [20, 35, 25], [30, 45, 40], 12]);
   assert.doesNotThrow(() => System.createHaptics({ vibrate() { throw new Error('Unavailable'); } }).play(true, null));
+});
+
+function gistReply(snapshot, version = 'revision-1', id = 'abcdef123456') {
+  return {
+    id, public: false, updated_at: '2026-01-01T00:00:00Z',
+    history: [{ version }],
+    files: { [Gist.filename]: { content: System.exportBackup(snapshot.save, snapshot.extra), truncated: false } },
+  };
+}
+
+test('Gist ID normalization accepts raw IDs and GitHub Gist URLs only', () => {
+  assert.equal(Gist.normalizeId('  ABC123  '), 'abc123');
+  assert.equal(Gist.normalizeId('https://gist.github.com/ABC123'), 'abc123');
+  assert.equal(Gist.normalizeId('https://gist.github.com/example/ABC123/#file-hunter-leveler-save-json'), 'abc123');
+  assert.equal(Gist.normalizeId('   '), '');
+  for (const input of ['../abc123', 'abc/123', 'https://github.com/example/abc123',
+    'https://gist.github.com.evil.test/abc123', 'https://gist.github.com@evil.test/abc123']) {
+    assert.throws(() => Gist.normalizeId(input), /Gist ID/);
+  }
+});
+
+test('Gist decisions distinguish clean pulls, pending pushes, and both kinds of conflict', () => {
+  const first = Gist.connected('test-token', 'abcdef');
+  assert.equal(first.auto, true);
+  assert.equal(Gist.decide(first, 'r1', false, true), 'pull');
+  assert.equal(Gist.decide(first, 'r1', true, false), 'push');
+  assert.equal(Gist.decide(first, 'r1', true, true), 'conflict');
+  const synced = { ...first, lastSyncedRemoteVersion: 'r1', hasUnsyncedLocalChanges: false };
+  assert.equal(Gist.decide(synced, 'r1', true, true), 'current');
+  assert.equal(Gist.decide(synced, 'r2', true, true), 'pull');
+  const dirty = { ...synced, hasUnsyncedLocalChanges: true };
+  assert.equal(Gist.decide(dirty, 'r1', true, true), 'push');
+  assert.equal(Gist.decide(dirty, 'r2', true, true), 'conflict');
+  assert.equal(Gist.decide({ ...dirty, conflictVersion: 'r2' }, 'r2', true, true), 'conflict');
+});
+
+test('Gist pulls reject truncated files, public Gists, and invalid or non-v2 backups', () => {
+  const snapshot = System.log(withSkill(), System.newExtra(), 'one', 15, firstDay);
+  const reply = gistReply(snapshot);
+  assert.deepEqual(Gist.readRemote(reply), { save: snapshot.save, extra: snapshot.extra, version: 'revision-1' });
+  assert.equal(Gist.readRemote({ ...reply, history: [] }).version, reply.updated_at);
+  assert.throws(() => Gist.readRemote({ ...reply, public: true }), /secret Gist/);
+  reply.files[Gist.filename].truncated = true;
+  assert.throws(() => Gist.readRemote(reply), /truncated/);
+  reply.files[Gist.filename].truncated = false;
+  const v1 = JSON.parse(reply.files[Gist.filename].content);
+  v1.version = 1;
+  const invalid = JSON.parse(reply.files[Gist.filename].content);
+  invalid.activity.days[firstDay].minutes = '14';
+  for (const content of ['{', legacyJson, JSON.stringify(v1), JSON.stringify(invalid)]) {
+    reply.files[Gist.filename].content = content;
+    assert.throws(() => Gist.readRemote(reply), /valid Full v2 backup/);
+  }
+  assert.throws(() => Gist.readRemote({ ...reply, files: {} }), /missing/);
+});
+
+test('Gist payloads preserve Unicode and decades of records within the size limit', () => {
+  const id = '0'.repeat(32);
+  const timeline = System.datesEnding('2060-02-29', 365 * 35).filter((_, index) => index % 7 === 0);
+  const save = Hunter.logMinutes(Hunter.addSkill(Hunter.emptySave(), id, 'తెలుగు 🐉'), id, 15).save;
+  const total = { ...save, skills: [{ ...save.skills[0], totalMinutes: 15 * timeline.length }] };
+  const extra = System.newExtra();
+  for (const date of timeline) {
+    extra.days[date] = { minutes: '15', celebrated: false };
+    extra.practice[date] = { skills: { [id]: '15' }, target: 120 };
+  }
+  const content = Gist.gistBody({ save: total, extra }).files[Gist.filename].content;
+  assert.deepEqual(System.readBackup(content), { save: total, extra });
+  assert.ok(Buffer.byteLength(content, 'utf8') < Gist.maxBytes);
+  const oversized = {
+    ...total,
+    skills: Array.from({ length: 3600 }, (_, index) => ({
+      id: 'skill-' + index, name: '🐉'.repeat(60), totalMinutes: 0, lastLogMinutes: null,
+    })),
+  };
+  assert.throws(() => Gist.gistBody({ save: oversized, extra: System.newExtra() }), /exceeds 1 MB/);
+});
+
+test('credentials stay in the dedicated device key and outside portable JSON and Save Codes', async () => {
+  const disk = memoryStorage();
+  const snapshot = Store.read(disk);
+  const token = 'example-test-token';
+  const id = 'abcdef123456';
+  disk.setItem(Gist.key, JSON.stringify(Gist.connected(token, id)));
+  assert.equal(Gist.readConfig(disk).token, token);
+  assert.equal(Gist.readConfig(disk).gistId, id);
+  const body = Gist.gistBody({ ...snapshot, token, gistId: id, media: { sound: 'custom-file' } }, true);
+  assert.deepEqual(body, {
+    public: false, description: 'Hunter System Sync Data',
+    files: { [Gist.filename]: { content: System.exportBackup(snapshot.save, snapshot.extra) } },
+  });
+  for (const text of [JSON.stringify(body), Hunter.exportJson(snapshot.save),
+    Buffer.from(Hunter.encodeSave(snapshot.save), 'base64').toString('utf8')]) {
+    assert.ok(!text.includes(token) && !text.includes(id) && !text.includes('custom-file'));
+  }
+});
+
+test('failed sync keeps pending changes across reloads and retries with a fresh GET', async () => {
+  const disk = memoryStorage();
+  const initial = Store.read(disk);
+  let remote = gistReply({ save: Hunter.emptySave(), extra: System.newExtra() });
+  let isOnline = true;
+  let errorCode;
+  let failPatch = false;
+  let racingEdit;
+  const methods = [];
+  const options = {
+    storage: disk, getLocal: () => Store.read(disk), onChange() {}, online: () => isOnline,
+    applyRemote: (previous, next) => Store.write(disk, previous, next, { replace: true }),
+    fetchGist: async (url, { method, headers, body }) => {
+      assert.equal(url, 'https://api.github.com/gists/' + remote.id);
+      assert.equal(headers.Authorization, 'Bearer test-token');
+      assert.equal(headers.Accept, 'application/vnd.github+json');
+      assert.equal(headers['X-GitHub-Api-Version'], '2026-03-10');
+      methods.push(method);
+      if (errorCode || (method === 'PATCH' && failPatch)) return new Response('', { status: errorCode ?? 503 });
+      if (method === 'PATCH') {
+        racingEdit?.();
+        const uploaded = System.readBackup(JSON.parse(body).files[Gist.filename].content);
+        remote = gistReply(uploaded, 'revision-' + methods.length);
+      }
+      return Response.json(remote);
+    },
+  };
+  let cloud = Gist.create(options);
+  await cloud.connect('test-token', remote.id);
+  assert.deepEqual(methods, ['GET', 'PATCH']);
+  assert.equal(cloud.status().pending, false);
+  await cloud.setAuto(false);
+  const local = Store.write(disk, initial, System.log(initial.save, initial.extra, 'legacy-01', 15, firstDay));
+  cloud.localChanged();
+  isOnline = false;
+  await cloud.sync();
+  assert.match(cloud.status().message, /Offline/);
+  assert.equal(Gist.readConfig(disk).hasUnsyncedLocalChanges, true);
+  cloud = Gist.create(options);
+  isOnline = true;
+  for (const code of [401, 403, 404, 429, 503]) {
+    errorCode = code;
+    await cloud.sync();
+    assert.ok(cloud.status().message);
+    assert.equal(cloud.status().pending, true);
+    assert.deepEqual(Store.read(disk), local);
+  }
+  errorCode = undefined;
+  failPatch = true;
+  await cloud.sync();
+  assert.equal(cloud.status().pending, true);
+  assert.deepEqual(Store.read(disk), local);
+
+  failPatch = false;
+  racingEdit = () => {
+    const previous = Store.read(disk);
+    Store.write(disk, previous, System.log(previous.save, previous.extra, 'legacy-01', 45, nextDay));
+    cloud.localChanged();
+  };
+  await cloud.sync();
+  assert.equal(cloud.status().pending, true);
+  assert.equal(Store.read(disk).save.skills[0].totalMinutes, local.save.skills[0].totalMinutes + 45);
+  assert.equal(Gist.readRemote(remote).save.skills[0].totalMinutes, local.save.skills[0].totalMinutes);
+  racingEdit = undefined;
+  await cloud.sync();
+  assert.equal(cloud.status().pending, false);
+  assert.deepEqual(Gist.readRemote(remote).save, Store.read(disk).save);
+  assert.deepEqual(methods.slice(-2), ['GET', 'PATCH']);
+});
+
+test('a stale conflict choice needs review again and a validated cloud pull applies once', async () => {
+  const disk = memoryStorage();
+  const local = Store.read(disk);
+  const other = System.log(withSkill(), System.newExtra(), 'one', 120, firstDay);
+  let remote = gistReply(other);
+  let applied = 0;
+  const cloud = Gist.create({
+    storage: disk, getLocal: () => Store.read(disk), online: () => true, onChange() {},
+    applyRemote: (previous, next) => {
+      applied++;
+      return Store.write(disk, previous, next, { replace: true });
+    },
+    fetchGist: async (_url, { method }) => {
+      assert.equal(method, 'GET');
+      return Response.json(remote);
+    },
+  });
+  await cloud.connect('test-token', remote.id);
+  assert.equal(cloud.status().conflict, true);
+  assert.deepEqual(Store.read(disk), local);
+  remote = gistReply(other, 'revision-2');
+  await cloud.sync('pull');
+  assert.equal(applied, 0);
+  assert.match(cloud.status().message, /changed again/);
+  await cloud.sync('pull');
+  assert.equal(applied, 1);
+  assert.equal(cloud.status().pending, false);
+  assert.deepEqual(Store.read(disk).save, other.save);
+  const changed = System.undo(other.save, other.extra, 'one');
+  remote = gistReply(changed, 'revision-3');
+  remote.files[Gist.filename].truncated = true;
+  await cloud.sync();
+  assert.equal(applied, 1);
+  assert.match(cloud.status().message, /truncated/);
+  remote.files[Gist.filename].truncated = false;
+  await cloud.sync();
+  assert.equal(applied, 2);
+  assert.deepEqual(Store.read(disk).extra, changed.extra);
+  await cloud.disconnect();
+  assert.equal(disk.getItem(Gist.key), null);
+  assert.deepEqual(Store.read(disk).save, changed.save);
 });

@@ -41,6 +41,32 @@
   let lastOverall;
   let lastPresets;
   let refreshRecords;
+  let refreshCloud;
+  let clearCloudToken;
+  const cloud = HunterGist.create({
+    storage,
+    locks: navigator.locks,
+    getLocal() {
+      let local = state;
+      try {
+        Store.assertCurrent(storage, local.rawCore, local.rawExtra);
+      } catch {
+        local = Store.read(storage);
+      }
+      if (local.coreInvalid || local.extraInvalid || local.warning) {
+        throw new Error('Review the local save warning or restore a backup before syncing.');
+      }
+      return local;
+    },
+    applyRemote(local, incoming) {
+      state = Store.write(storage, local, incoming, { replace: true });
+      warn('');
+      render();
+      refreshRecords?.();
+      return state;
+    },
+    onChange: () => refreshCloud?.(),
+  });
   let listMinutes = System.defaultPresets[0];
   try {
     listMinutes = Hunter.parseMinutes(storage.getItem(listMinutesKey) ?? listMinutes);
@@ -224,7 +250,9 @@
     return Store.exclusive(navigator.locks, () => {
       refreshDay();
       const result = change(state.save, state.extra);
+      const previous = state;
       state = Store.write(storage, state, result, { replace });
+      if (state.rawCore !== previous.rawCore || state.rawExtra !== previous.rawExtra) cloud.localChanged();
       warn('');
       render();
       feedback(status, notice, false, announceOnly);
@@ -267,6 +295,8 @@
     else delete dialog.dataset.effect;
     rewardBack = back;
     refreshRecords = undefined;
+    clearCloudToken?.();
+    clearCloudToken = refreshCloud = undefined;
     dialogBody.replaceChildren(content);
     feedback(dialogStatus);
     if (!dialog.open) {
@@ -292,6 +322,8 @@
     if (dialog.open) return;
     rewardBack = undefined;
     refreshRecords = undefined;
+    clearCloudToken?.();
+    clearCloudToken = refreshCloud = undefined;
     const target = returnFocus?.isConnected && !returnFocus.closest('[hidden]') && !returnFocus.disabled ? returnFocus : byId('add');
     target.focus({ preventScroll: true });
   });
@@ -872,6 +904,98 @@
     try { download.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
   }
 
+  function cloudSection() {
+    const section = el('section', 'backup-block cloud-sync');
+    const heading = el('h3', '', 'Cloud Sync (GitHub Gist)');
+    const liveStatus = el('p', 'cloud-status');
+    liveStatus.setAttribute('role', 'status');
+    const form = el('form', 'cloud-form');
+    const tokenLabel = el('label', 'field', 'GitHub token');
+    const token = el('input');
+    token.type = 'password';
+    token.required = true;
+    token.autocomplete = 'off';
+    token.spellcheck = false;
+    tokenLabel.append(token);
+    const gistLabel = el('label', 'field', 'Gist ID or URL (optional)');
+    const gist = el('input');
+    gist.autocomplete = 'off';
+    gist.spellcheck = false;
+    gist.setAttribute('autocapitalize', 'off');
+    gistLabel.append(gist);
+    const connect = el('button', 'primary', 'Create Private Gist & Connect');
+    connect.type = 'submit';
+    gist.addEventListener('input', () => {
+      connect.textContent = gist.value.trim() ? 'Connect & Sync' : 'Create Private Gist & Connect';
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const value = token.value;
+      token.value = '';
+      void cloud.connect(value, gist.value).then(() => {
+        if (dialog.open && form.isConnected && !form.hidden) token.value = value;
+      });
+    });
+    form.append(el('p', 'view-detail', 'Use a token with Gists Read & Write. Leave the ID blank on your first device.'),
+      tokenLabel, gistLabel, connect);
+
+    const connected = el('div', 'cloud-connected');
+    const idLabel = el('label', 'field', 'Connected Gist ID');
+    const id = el('input');
+    id.readOnly = true;
+    idLabel.append(id);
+    const autoLabel = el('label', 'cloud-auto', 'Auto-sync on changes');
+    const auto = el('input');
+    auto.type = 'checkbox';
+    autoLabel.prepend(auto);
+    auto.addEventListener('change', () => run(async () => {
+      try { await cloud.setAuto(auto.checked); } finally { update(); }
+    }));
+    const actions = el('div', 'choice-row');
+    const copy = button('Copy Gist ID', async () => {
+      try {
+        await navigator.clipboard.writeText(id.value);
+        feedback(dialogStatus, 'Gist ID copied.');
+      } catch {
+        id.focus();
+        id.select();
+        feedback(dialogStatus, 'The Gist ID is selected. Copy it to connect another device.');
+      }
+    });
+    const sync = button('Sync Now', () => cloud.sync());
+    const disconnect = button('Disconnect', () => cloud.disconnect());
+    actions.append(copy, sync, disconnect);
+    connected.append(idLabel, autoLabel, actions);
+
+    const conflict = el('div', 'cloud-conflict');
+    const keep = button('Keep Cloud Data', () => cloud.sync('pull'));
+    const overwrite = button('Overwrite Cloud with This Device', () => cloud.sync('push'), 'danger');
+    const choices = el('div', 'choice-row');
+    choices.append(keep, overwrite);
+    conflict.append(el('p', '', 'Both copies contain changes. Export a full backup to preserve this device’s copy before replacing it.'), choices);
+    section.append(heading, liveStatus, form, connected, conflict);
+
+    function update() {
+      const { busy, message, gistId, auto: enabled, conflict: needsChoice, pending, lastSyncedAt } = cloud.status();
+      const active = document.activeElement;
+      form.hidden = Boolean(gistId);
+      connected.hidden = !gistId;
+      id.value = gistId ?? '';
+      auto.checked = Boolean(enabled);
+      conflict.hidden = !needsChoice;
+      for (const control of [connect, sync, disconnect, keep, overwrite]) control.disabled = busy;
+      const details = busy ? 'Syncing...' : needsChoice ? 'Conflict detected' + (message ? ' · ' + message : '')
+        : message || (!gistId ? 'Not connected' : pending ? 'Local changes pending'
+          : lastSyncedAt ? 'Synced · ' + new Date(lastSyncedAt).toLocaleString() : 'Ready to sync');
+      if (details !== liveStatus.textContent) feedback(liveStatus, details, !busy && Boolean(message || needsChoice));
+      if (form.hidden && form.contains(active)) id.focus({ preventScroll: true });
+      if (connected.hidden && connected.contains(active)) token.focus({ preventScroll: true });
+      if (conflict.hidden && conflict.contains(active)) sync.focus({ preventScroll: true });
+    }
+
+    return { section, update, clear: () => { token.value = ''; } };
+  }
+
   function backup(trigger) {
     const view = el('div');
     const latest = el('p', 'view-detail backup-latest');
@@ -976,8 +1100,12 @@
     fullExport.disabled ||= state.extraInvalid;
     reset.hidden = state.coreInvalid || state.extraInvalid;
     showLastBackup();
-    view.append(latest, compatible, full, reset);
+    const cloudView = cloudSection();
+    view.append(latest, compatible, full, cloudView.section, reset);
     openDialog('Sync / Backup', view, { trigger, focus: state.coreInvalid ? importJson : copy });
+    refreshCloud = cloudView.update;
+    clearCloudToken = cloudView.clear;
+    refreshCloud();
     if (state.coreInvalid) feedback(dialogStatus, 'Restore a backup to replace the unreadable local save.', true);
   }
 
@@ -1009,6 +1137,7 @@
   }));
 
   window.addEventListener('storage', ({ key }) => {
+    if (key === null || key === HunterGist.key) refreshCloud?.();
     if (![null, Store.coreKey, Store.extraKey].includes(key)) return;
     try {
       Store.assertCurrent(storage, state.rawCore, state.rawExtra);
@@ -1017,9 +1146,14 @@
       warn(Store.changed, true);
     }
   });
-  document.addEventListener('visibilitychange', refreshDay);
-  window.addEventListener('focus', refreshDay);
-  window.addEventListener('pageshow', refreshDay);
+  function foreground() {
+    refreshDay();
+    if (!document.hidden) cloud.foreground();
+  }
+  document.addEventListener('visibilitychange', foreground);
+  window.addEventListener('focus', foreground);
+  window.addEventListener('pageshow', foreground);
+  window.addEventListener('online', cloud.online);
   window.addEventListener('pagehide', (event) => {
     if (!event.persisted && emblemUrl) URL.revokeObjectURL(emblemUrl);
   });
@@ -1032,6 +1166,6 @@
 
   warn(state.warning, Boolean(state.warning));
   render();
-  refreshDay();
+  foreground();
   void media.ready().then(syncEmblem).catch(() => {});
 })();
