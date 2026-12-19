@@ -1153,3 +1153,31 @@ test('a stale conflict choice needs review again and a validated cloud pull appl
   assert.equal(disk.getItem(Gist.key), null);
   assert.deepEqual(Store.read(disk).save, changed.save);
 });
+
+test('skill search handles blank queries, case, and Unicode substrings', () => {
+  const skills = [
+    { id: 'latin', name: 'Sword Practice' },
+    { id: 'telugu', name: 'తెలుగు 🐉' },
+    { id: 'accent', name: 'Café' },
+  ];
+  for (const query of ['', '  ']) assert.deepEqual(Hunter.filterSkills(skills, query), skills);
+  assert.deepEqual(Hunter.filterSkills(skills, ' PRACTice '), [skills[0]]);
+  assert.deepEqual(Hunter.filterSkills(skills, 'తెలుగు'), [skills[1]]);
+  assert.deepEqual(Hunter.filterSkills(skills, '🐉'), [skills[1]]);
+  assert.deepEqual(Hunter.filterSkills(skills, 'CAFE\u0301'), [skills[2]]);
+  assert.deepEqual(Hunter.filterSkills(skills, '<none>'), []);
+});
+
+test('skill search keeps pin and manual order without modifying the source', () => {
+  const save = [
+    ['a', 'Practice A'], ['b', 'Practice B'], ['c', 'Review C'],
+    ['d', 'Practice D'], ['e', 'Practice E'],
+  ].reduce((save, [id, name]) => Hunter.addSkill(save, id, name), Hunter.emptySave());
+  const extra = { ...System.newExtra(), order: ['e', 'a', 'd', 'b', 'c'], pins: ['b', 'c'] };
+  const ordered = Object.freeze(System.orderedSkills(save, extra).map(Object.freeze));
+  assert.deepEqual(ordered.map(({ id }) => id), ['b', 'c', 'e', 'a', 'd']);
+  assert.deepEqual(Hunter.filterSkills(ordered, 'practice').map(({ id }) => id), ['b', 'e', 'a', 'd']);
+  assert.notEqual(Hunter.filterSkills(ordered, ''), ordered);
+  assert.deepEqual(save.skills.map(({ id }) => id), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(extra.order, ['e', 'a', 'd', 'b', 'c']);
+});

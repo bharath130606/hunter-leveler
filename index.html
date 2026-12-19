@@ -128,7 +128,20 @@
           <h2 id="skills-title">Skills</h2>
           <button type="button" id="archives" class="text-button">Hunter archives <svg class="icon" aria-hidden="true"><use href="#arrow-icon"></use></svg></button>
         </div>
+        <div class="skill-search" id="skill-search" role="search" aria-label="Skills" hidden>
+          <div class="skill-search-field">
+            <label class="sr-only" for="skill-query">Search skills</label>
+            <input id="skill-query" type="search" placeholder="Search skills" autocomplete="off" spellcheck="false"
+              aria-controls="skill-grid" aria-keyshortcuts="/">
+            <button type="button" class="icon-button" id="skill-clear" aria-label="Clear skill search" hidden>×</button>
+          </div>
+          <p id="skill-match-count" role="status"></p>
+        </div>
         <div class="skill-grid" id="skill-grid"></div>
+        <div class="skill-no-matches" id="skill-no-matches" hidden>
+          <p id="skill-no-matches-text"></p>
+          <button type="button" id="skill-reset-search">Clear search</button>
+        </div>
         <div class="panel empty" id="empty">
           <svg class="empty-mark" aria-hidden="true"><use href="#mark-icon"></use></svg>
           <div>
@@ -146,37 +159,39 @@
   </div>
 
   <template id="skill-template">
-    <article class="panel skill">
-      <div class="panel-heading skill-heading">
-        <svg class="mini-crest" aria-hidden="true"><use class="crest-ref" href="./crests.svg#e"></use></svg>
-        <div class="skill-identity">
-          <h3 data-field="name" dir="auto"></h3>
-          <p class="title" data-field="title"></p>
+    <div class="skill-slot">
+      <article class="panel skill">
+        <div class="panel-heading skill-heading">
+          <svg class="mini-crest" aria-hidden="true"><use class="crest-ref" href="./crests.svg#e"></use></svg>
+          <div class="skill-identity">
+            <h3 data-field="name" dir="auto"></h3>
+            <p class="title" data-field="title"></p>
+          </div>
+          <span class="rank" data-field="rank"></span>
         </div>
-        <span class="rank" data-field="rank"></span>
-      </div>
-      <dl class="stats">
-        <div><dt>Level</dt><dd class="level" data-field="level"></dd></div>
-        <div class="practice-stat"><dt>Practice time</dt><dd class="time" data-field="hours"></dd></div>
-      </dl>
-      <div class="xp">
-        <div class="xp-caption"><span>Level XP</span><span data-field="xp"></span></div>
-        <div class="meter" role="progressbar" aria-label="Current level XP" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
-        <output class="xp-float" aria-hidden="true" hidden></output>
-      </div>
-      <div class="quick-log" aria-label="Quick log" role="group">
-        <button type="button" data-preset="0"></button>
-        <button type="button" data-preset="1"></button>
-        <button type="button" data-preset="2"></button>
-        <button type="button" data-action="custom">Custom</button>
-      </div>
-      <p class="skill-activity"><strong data-field="today"></strong><span>Last practiced <span data-field="last-practiced"></span></span></p>
-      <p class="awakening"><span>Next Awakening</span> <strong data-field="next"></strong></p>
-      <div class="skill-actions">
-        <button type="button" class="text-button" data-action="undo"><svg class="icon" aria-hidden="true"><use href="#undo-icon"></use></svg> Undo</button>
-        <button type="button" class="text-button" data-action="manage"><svg class="icon pin-indicator" aria-hidden="true" hidden><use href="#pin-icon"></use></svg><span>Manage</span></button>
-      </div>
-    </article>
+        <dl class="stats">
+          <div><dt>Level</dt><dd class="level" data-field="level"></dd></div>
+          <div class="practice-stat"><dt>Practice time</dt><dd class="time" data-field="hours"></dd></div>
+        </dl>
+        <div class="xp">
+          <div class="xp-caption"><span>Level XP</span><span data-field="xp"></span></div>
+          <div class="meter" role="progressbar" aria-label="Current level XP" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
+          <output class="xp-float" aria-hidden="true" hidden></output>
+        </div>
+        <div class="quick-log" aria-label="Quick log" role="group">
+          <button type="button" data-preset="0"></button>
+          <button type="button" data-preset="1"></button>
+          <button type="button" data-preset="2"></button>
+          <button type="button" data-action="custom">Custom</button>
+        </div>
+        <p class="skill-activity"><strong data-field="today"></strong><span>Last practiced <span data-field="last-practiced"></span></span></p>
+        <p class="awakening"><span>Next Awakening</span> <strong data-field="next"></strong></p>
+        <div class="skill-actions">
+          <button type="button" class="text-button" data-action="undo"><svg class="icon" aria-hidden="true"><use href="#undo-icon"></use></svg> Undo</button>
+          <button type="button" class="text-button" data-action="manage"><svg class="icon pin-indicator" aria-hidden="true" hidden><use href="#pin-icon"></use></svg><span>Manage</span></button>
+        </div>
+      </article>
+    </div>
   </template>
 
   <dialog id="dialog" aria-labelledby="dialog-title">
