@@ -132,8 +132,9 @@ const HunterViews = (() => {
     function render() {
       const skill = save.skills.find(({ id }) => id === select.value);
       const minutes = skill ? BigInt(skill.totalMinutes) : Hunter.overallMinutes(save);
-      const { title, rank } = Hunter.progress(minutes);
       const { titleIndex, rankIndex, nextTitle, nextRank } = HunterSystem.roadmap(minutes);
+      const { title } = HunterSystem.titleAt(titleIndex);
+      const [, rank] = Hunter.ranks[rankIndex];
       const summary = el('div', 'codex-overview');
       const titlesPanel = el('div');
       const ranksPanel = el('div');
@@ -172,7 +173,7 @@ const HunterViews = (() => {
         const entry = HunterSystem.titleAt(index);
         const row = el('li');
         const state = index === titleIndex ? 'Current' : index < titleIndex ? 'Unlocked' : 'Locked';
-        const threshold = skill ? 'Lv. ' + number.format(entry.level) : remaining(entry.minutes) + ' practice';
+        const threshold = remaining(entry.minutes) + ' practice';
         row.append(el('span', '', (index + 1) + '. ' + entry.title), el('small', '', threshold + ' · ' + state));
         if (index === titleIndex) {
           row.setAttribute('aria-current', 'true');
