@@ -67,20 +67,35 @@
       }
       return local;
     },
-    applyRemote(local, incoming) {
-      state = Store.write(storage, local, incoming, { replace: true });
+    async applyRemote(local, incoming) {
+      const write = (checkpointId) => Store.write(storage, local, incoming, { replace: true, checkpointId });
+      state = HunterGist.hasData(local) && System.exportBackup(local.save, local.extra) !== System.exportBackup(incoming.save, incoming.extra)
+        ? await HunterRecovery.protect(local, 'Cloud replacement', write, () => Store.assertCurrent(storage, local.rawCore, local.rawExtra))
+        : write(local.checkpointId);
       warn('');
       render();
       refreshRecords?.();
       return state;
     },
-    onChange: () => refreshCloud?.(),
+    onChange: updateCloud,
   });
   let listMinutes = System.defaultPresets[0];
   try {
     listMinutes = Hunter.parseMinutes(storage.getItem(listMinutesKey) ?? listMinutes);
   } catch {
     // A missing or unreadable device setting uses the default duration.
+  }
+
+  function updateCloud() {
+    const current = cloud.status();
+    const label = current.conflict ? 'Conflict' : current.busy ? 'Syncing' : current.message && navigator.onLine ? 'Error'
+      : !current.gistId ? 'Disconnected' : !navigator.onLine ? 'Offline' : current.pending ? 'Pending'
+      : !current.auto ? 'Manual sync' : current.lastSyncedAt && current.verified ? 'Synced' : 'Awaiting sync';
+    const indicator = byId('sync-indicator');
+    indicator.dataset.state = label;
+    byId('backup').setAttribute('aria-label', 'Backup · ' + label);
+    byId('backup').title = 'Cloud sync · ' + label;
+    refreshCloud?.();
   }
 
   function feedback(node, message = '', error = false, announceOnly = false) {
@@ -98,6 +113,12 @@
   function fail(error) {
     if (error.message === Store.changed) warn(Store.changed, true);
     feedback(dialog.open ? dialogStatus : status, error.message, true);
+    if (dialog.open && error.message.includes('Export a full backup') && !dialogBody.querySelector('[data-recovery-export]')) {
+      const download = button('Export full backup', () => run(() => Store.backupAction(storage,
+        () => downloadJson('hunter-system-v1.1-backup.json', System.exportBackup(state.save, state.extra)))));
+      download.dataset.recoveryExport = '';
+      dialogBody.append(download);
+    }
   }
 
   function run(action) {
@@ -114,7 +135,7 @@
     if (key !== today) {
       today = key;
       renderDaily();
-      for (const skill of state.save.skills) renderSkillActivity(cards.get(skill.id), skill);
+      for (const skill of orderedSkills) renderSkillActivity(cards.get(skill.id), skill);
       refreshRecords?.();
     }
     clearTimeout(dateCheck);
@@ -126,7 +147,7 @@
   }
 
   function renderDaily() {
-    const minutes = System.dayMinutes(state.extra, today);
+    const minutes = System.questMinutes(state.extra, today);
     const target = BigInt(state.extra.preferences.dailyTarget);
     const completion = System.dailyCompletion(minutes, target);
     const date = byId('today-date');
@@ -142,7 +163,7 @@
       compactDuration(minutes) + ' of ' + compactDuration(target) + ' · ' + percent(completion.percent));
     System.datesEnding(today, week.length).forEach((key, index) => {
       const cell = week[index];
-      const recorded = System.dayMinutes(state.extra, key);
+      const recorded = System.questMinutes(state.extra, key);
       const label = dayLabel(key, recorded);
       cell.title = label;
       cell.setAttribute('aria-label', label);
@@ -254,7 +275,7 @@
       ambient.refresh();
     }
     grid.toggleAttribute('data-compact', compact);
-    const minutes = Hunter.overallMinutes(save);
+    const minutes = Hunter.overallMinutes(save, extra);
     if (minutes !== lastOverall) {
       renderProgress(overall, minutes, Hunter.OVERALL_XP_PER_LEVEL);
       lastOverall = minutes;
@@ -265,11 +286,15 @@
     byId('sound').querySelector('span').textContent = save.soundEnabled ? 'Sound On' : 'Sound Off';
     byId('sound').querySelector('use').setAttribute('href', save.soundEnabled ? '#sound-icon' : '#mute-icon');
     byId('sound').setAttribute('aria-pressed', String(save.soundEnabled));
-    byId('empty').hidden = coreInvalid || save.skills.length > 0;
     byId('add').disabled = coreInvalid;
     byId('edit-hunter').disabled = coreInvalid;
 
-    const ids = new Set(save.skills.map(({ id }) => id));
+    orderedSkills = System.orderedSkills(save, extra);
+    byId('empty').hidden = coreInvalid || orderedSkills.length > 0;
+    byId('empty').querySelector('h3').textContent = save.skills.length ? 'All skills are archived' : 'No skills yet';
+    byId('empty').querySelector('p').textContent = save.skills.length ? 'Restore a skill in Hunter Archives or add a new one.' : 'Add a custom skill or load the nine starter skills.';
+    byId('starter').hidden = Boolean(save.skills.length);
+    const ids = new Set(orderedSkills.map(({ id }) => id));
     for (const [id, card] of cards) {
       if (!ids.has(id)) {
         card.parentElement.remove();
@@ -278,7 +303,6 @@
     }
 
     const pinned = new Set(extra.pins);
-    orderedSkills = System.orderedSkills(save, extra);
     orderedSkills.forEach((skill, index) => {
       const { id, name, totalMinutes, lastLogMinutes } = skill;
       let card = cards.get(id);
@@ -314,12 +338,19 @@
     renderSkillSearch();
   }
 
-  function commit(change, { replace = false, notice = '', announceOnly = false } = {}) {
-    return Store.exclusive(navigator.locks, () => {
+  function commit(change, { replace = false, reason, recovering = false, notice = '', announceOnly = false } = {}) {
+    const reviewed = state;
+    return Store.exclusive(navigator.locks, async () => {
+      if ((reason || replace) && state !== reviewed) throw new Error('Progress changed. Review the replacement again.');
       refreshDay();
       const result = change(state.save, state.extra);
       const previous = state;
-      state = Store.write(storage, state, result, { replace });
+      const write = (checkpointId) => {
+        if (recovering) cloud.requireResolution();
+        return Store.write(storage, previous, result, { replace, checkpointId });
+      };
+      state = reason ? await HunterRecovery.protect(previous, reason, write,
+        () => Store.assertCurrent(storage, previous.rawCore, previous.rawExtra)) : write(previous.checkpointId);
       if (state.rawCore !== previous.rawCore || state.rawExtra !== previous.rawExtra) cloud.localChanged();
       warn('');
       render();
@@ -436,7 +467,9 @@
     const content = document.createDocumentFragment();
     const actions = el('div', 'actions');
     const cancel = button('Cancel', dismiss);
+    const reviewed = state;
     const confirm = button(label, () => run(async () => {
+      if (reviewed !== state) throw new Error('Progress changed. Close this dialog and review the action again.');
       confirm.disabled = true;
       try { await action(); } finally { confirm.disabled = false; }
     }), destructive ? 'danger' : 'primary');
@@ -453,13 +486,19 @@
     const input = el('input');
     input.value = skill?.name ?? '';
     input.required = true;
+    const option = el('label', 'choice-row');
+    const special = el('input');
+    special.type = 'checkbox';
+    option.append(special, 'Special skill (exclude from Overall Hunter)');
     showForm({
+      extra: skill ? undefined : option,
       title: skill ? 'Rename skill' : 'Add skill', label: 'Skill name', input,
       submitLabel: skill ? 'Rename' : 'Add skill',
       submit: async (name) => {
+        const id = skill?.id ?? newSkillId();
         await commit((save, extra) => ({
-          save: skill ? Hunter.renameSkill(save, skill.id, name) : Hunter.addSkill(save, newSkillId(), name),
-          extra,
+          save: skill ? Hunter.renameSkill(save, id, name) : Hunter.addSkill(save, id, name),
+          extra: !skill && special.checked ? System.updateSkill(extra, id, { excluded: true }) : extra,
         }));
         dismiss();
       },
@@ -522,7 +561,9 @@
     animation.onfinish = () => {
       if (pop.getAnimations().every((active) => active === animation)) pop.hidden = true;
     };
-    for (const node of [card.querySelector('.xp .meter'), overall.querySelector('.xp .meter')]) {
+    const meters = [card.querySelector('.xp .meter')];
+    if (Hunter.included(state.extra, card.dataset.id)) meters.push(overall.querySelector('.xp .meter'));
+    for (const node of meters) {
       for (const animation of node.getAnimations()) animation.cancel();
       node.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(1.8)', offset: .2 }, { filter: 'brightness(1)' }], 575);
     }
@@ -575,15 +616,58 @@
     const later = button('Move later', () => move(1, later));
     const rename = button('Rename', () => nameDialog(trigger, skill));
     const remove = button('Delete', () => confirmDialog('Delete skill?',
-      'Delete “' + skill.name + '” and remove ' + hours(skill.totalMinutes)
-        + ' from Overall Hunter? Previously logged practice stays in your daily records.',
+      'Permanently delete “' + skill.name + '” and its lifetime progress? Previously recorded calendar activity stays in your records.',
       'Delete skill', async () => {
-        await commit((save, extra) => System.remove(save, extra, skill.id), { notice: 'Skill deleted.' });
+        await commit((save, extra) => System.remove(save, extra, skill.id), { reason: 'Permanent skill deletion', notice: 'Skill deleted.' });
         dismiss();
       }, trigger, true), 'danger');
 
+    const details = el('section', 'backup-block');
+    const info = el('p', 'view-detail');
+    const seals = HunterViews.seals(skill.totalMinutes);
+    const count = el('p', 'view-detail');
+    const changeMeta = (make) => commit((save, extra) => ({ save, extra: System.updateSkill(extra, skill.id, make(System.metadata(extra, skill.id))) }));
+    const addBreak = button('+1 Breakthrough', () => run(async () => {
+      await changeMeta((meta) => ({ breakthroughs: (meta.breakthroughs ?? 0) + 1 })); update();
+    }));
+    const undoBreak = button('Undo Breakthrough', () => run(async () => {
+      await changeMeta((meta) => ({ breakthroughs: Math.max(0, (meta.breakthroughs ?? 0) - 1) })); update();
+    }));
+    const goal = button('Edit personal goal', () => {
+      const input = el('input');
+      input.type = 'number'; input.min = '1'; input.max = String(System.maxGoal); input.step = '1';
+      input.value = System.metadata(state.extra, skill.id).goal ?? '';
+      showForm({ title: 'Personal goal', label: 'Whole practice hours (clear to remove)', input, submitLabel: 'Save goal',
+        submit: async (value) => {
+          await changeMeta(() => ({ goal: value === '' ? null : Number(value) }));
+          manageSkill(skill, trigger);
+        } });
+    });
+    const include = button('Include in Overall Hunter', () => {
+      const excluded = Hunter.included(state.extra, skill.id);
+      const proposed = System.updateSkill(state.extra, skill.id, { excluded });
+      const minutes = Hunter.overallMinutes(state.save, proposed);
+      const progress = Hunter.progress(minutes, Hunter.OVERALL_XP_PER_LEVEL);
+      confirmDialog(excluded ? 'Exclude from Overall Hunter?' : 'Include in Overall Hunter?',
+        'Overall Hunter would have ' + number.format(minutes) + ' minutes · Level ' + number.format(progress.level)
+          + ' · ' + progress.rank + ' · ' + progress.title + '. Past Daily Quest participation is preserved.',
+        'Confirm change', async () => { await changeMeta(() => ({ excluded })); manageSkill(skill, trigger); }, trigger);
+    });
+    const archive = button('Archive Skill', () => run(async () => {
+      await changeMeta(() => ({ archived: true })); dismiss();
+    }));
+    details.append(seals, info, goal, count, addBreak, undoBreak);
     function update() {
       const { save, extra } = state;
+      const meta = System.metadata(extra, skill.id);
+      include.setAttribute('aria-pressed', String(!meta.excluded));
+      include.textContent = 'Include in Overall Hunter · ' + (meta.excluded ? 'Off' : 'On');
+      const target = BigInt(meta.goal ?? 0) * 60n;
+      const total = BigInt(skill.totalMinutes);
+      info.textContent = target ? number.format(meta.goal) + ' h goal · ' + percent(System.percentTenths(total, target))
+        + ' · ' + compactDuration(total < target ? target - total : 0n) + ' remaining' : 'No personal goal set';
+      count.textContent = 'Breakthroughs · ' + number.format(meta.breakthroughs ?? 0);
+      undoBreak.disabled = !meta.breakthroughs;
       const isPinned = extra.pins.includes(skill.id);
       const group = System.orderedSkills(save, extra).filter(({ id }) => extra.pins.includes(id) === isPinned);
       const index = group.findIndex(({ id }) => id === skill.id);
@@ -593,8 +677,8 @@
       note.textContent = (isPinned ? 'Pinned skills' : 'Unpinned skills') + ' · Position ' + (index + 1) + ' of ' + group.length;
     }
 
-    controls.append(pin, earlier, later, rename, remove);
-    view.append(note, controls);
+    controls.append(pin, earlier, later, rename, include, archive, remove);
+    view.append(note, controls, details);
     update();
     openDialog(skill.name, view, { trigger, focus: pin });
   }
@@ -629,9 +713,21 @@
     const content = el('nav', 'archive-actions');
     content.setAttribute('aria-label', 'Hunter archives');
     for (const [title, getContent] of [
-      ['Title Codex & Rank Roadmap', () => HunterViews.codex(state.save)],
+      ['Title Codex & Rank Roadmap', () => HunterViews.codex(state.save, state.extra)],
+      ['Archived Skills', () => {
+        const list = el('div', 'archive-actions');
+        for (const skill of state.save.skills.filter(({ id }) => System.metadata(state.extra, id).archived)) {
+          list.append(button('Restore ' + skill.name, () => run(async () => {
+            await commit((save, extra) => ({ save, extra: System.updateSkill(extra, skill.id, { archived: false }) }));
+            archives(trigger);
+          })));
+        }
+        if (!list.childElementCount) list.append(el('p', 'view-detail', 'No archived skills.'));
+        return list;
+      }],
+      ['Hunter Journey', () => HunterViews.journey(state.save, state.extra)],
       ['Hunter Records', openRecords],
-      ['Mastery Breakdown', () => HunterViews.mastery(state.save)],
+      ['Mastery Breakdown', () => HunterViews.mastery(state.save, state.extra)],
     ]) {
       const entry = button(title, () => {
         hudClick();
@@ -959,14 +1055,14 @@
   function reviewImport(incoming) {
     const count = incoming.save.skills.length;
     const summary = 'Replace current progress with ' + count + (count === 1 ? ' skill' : ' skills')
-      + ' and ' + hours(Hunter.overallMinutes(incoming.save)) + ' of practice? ';
+      + ' and ' + hours(Hunter.overallMinutes(incoming.save, incoming.extra)) + ' of eligible Overall Hunter practice? ';
     const effect = incoming.extra
       ? 'This full backup also replaces your daily activity, records, skill ordering, and portable preferences.'
       : 'This v0.1 transfer clears daily activity, records, pins, and skill ordering. This device keeps its current preferences.';
     confirmDialog('Replace current save?', summary + effect + ' Private media stays on this device.',
       'Replace save', async () => {
         await commit((_save, extra) => ({ save: incoming.save, extra: incoming.extra ?? System.newExtra(extra.preferences) }),
-          { replace: true, notice: 'Save restored.' });
+          { replace: true, reason: 'Backup import', notice: 'Save restored.' });
         dismiss();
       });
   }
@@ -1051,7 +1147,7 @@
     section.append(heading, liveStatus, form, connected, conflict);
 
     function update() {
-      const { busy, message, gistId, auto: enabled, conflict: needsChoice, pending, lastSyncedAt } = cloud.status();
+      const { busy, message, gistId, auto: enabled, conflict: needsChoice, pending, lastSyncedAt, verified } = cloud.status();
       const active = document.activeElement;
       form.hidden = Boolean(gistId);
       connected.hidden = !gistId;
@@ -1060,8 +1156,8 @@
       conflict.hidden = !needsChoice;
       for (const control of [connect, sync, disconnect, keep, overwrite]) control.disabled = busy;
       const details = busy ? 'Syncing...' : needsChoice ? 'Conflict detected' + (message ? ' · ' + message : '')
-        : message || (!gistId ? 'Not connected' : pending ? 'Local changes pending'
-          : lastSyncedAt ? 'Synced · ' + new Date(lastSyncedAt).toLocaleString() : 'Ready to sync');
+        : message || (!gistId ? 'Not connected' : !navigator.onLine ? 'Offline · saved locally' : pending ? 'Local changes pending'
+          : lastSyncedAt && verified ? 'Synced · ' + new Date(lastSyncedAt).toLocaleString() : 'Ready to sync');
       if (details !== liveStatus.textContent) feedback(liveStatus, details, !busy && Boolean(message || needsChoice));
       if (form.hidden && form.contains(active)) id.focus({ preventScroll: true });
       if (connected.hidden && connected.contains(active)) token.focus({ preventScroll: true });
@@ -1069,6 +1165,38 @@
     }
 
     return { section, update, clear: () => { token.value = ''; } };
+  }
+
+  function recoverySection() {
+    const section = el('section', 'backup-block');
+    const status = el('p', 'view-detail');
+    const request = button('Request persistent storage', () => run(async () => {
+      request.disabled = true;
+      status.textContent = await HunterRecovery.storageStatus(navigator.storage, true);
+    }));
+    request.hidden = true;
+    void HunterRecovery.storageStatus(navigator.storage).then((label) => {
+      status.textContent = label;
+      request.hidden = label !== 'Standard browser storage' || !navigator.storage?.persist;
+    });
+    const restore = button('Restore Previous Save', () => run(async () => {
+      const record = await HunterRecovery.previous(state.checkpointId);
+      if (!record) throw new Error('No previous save is available on this device.');
+      const incoming = System.readBackup(record.content, { fullVersion: 3 });
+      confirmDialog('Restore Previous Save?', new Date(record.time).toLocaleString() + ' · ' + record.reason + ' · '
+        + incoming.save.skills.length + ' skills · ' + hours(Hunter.overallMinutes(incoming.save, incoming.extra))
+        + ' Overall Hunter. Connected devices will need explicit sync resolution.', 'Restore checkpoint', async () => {
+        await cloud.withRecoveryLock(() => commit(() => {
+          if (state.checkpointId !== record.id) throw new Error('The checkpoint changed. Review it again.');
+          return incoming;
+        }, { replace: true, reason: 'Checkpoint restoration', recovering: true, notice: 'Previous save restored.' }));
+        dismiss();
+      });
+    }));
+    restore.disabled = !state.checkpointId;
+    section.append(el('h3', '', 'Device storage'), status, request,
+      el('p', 'view-detail', 'Browser data can be cleared manually. Keep independent full backups.'), restore);
+    return section;
   }
 
   function backup(trigger) {
@@ -1137,13 +1265,13 @@
     });
     const legacyExport = button('Export JSON', () => run(() => exportJson('hunter-system-save.json', Hunter.exportJson(state.save))));
     legacyActions.append(copy, paste, legacyExport);
-    compatible.append(el('h3', '', 'v0.1-compatible transfer'),
-      el('p', 'view-detail', 'Transfers skill IDs, names, minutes, last undoable logs, and sound on/off.'));
+    compatible.append(el('h3', '', 'Legacy core-only transfer'),
+      el('p', 'view-detail', 'Transfers skill IDs, names, minutes, last undoable logs, and sound on/off. Full backups also carry eligibility, archive status, goals and history.'));
     compatible.append(legacyActions);
 
     const full = el('section', 'backup-block');
     const fullActions = el('div', 'choice-row');
-    const fullExport = button('Export full backup', () => run(() => exportJson('hunter-system-v1.0.3-backup.json', System.exportBackup(state.save, state.extra))));
+    const fullExport = button('Export full backup', () => run(() => exportJson('hunter-system-v1.1-backup.json', System.exportBackup(state.save, state.extra))));
     const file = el('input');
     file.type = 'file';
     file.accept = '.json,application/json';
@@ -1168,7 +1296,7 @@
       'Reset practice', async () => {
         await commit((save, extra) => ({
           save: { ...Hunter.emptySave(), soundEnabled: save.soundEnabled }, extra: System.newExtra(extra.preferences),
-        }), { notice: 'Practice reset.' });
+        }), { reason: 'Reset practice', notice: 'Practice reset.' });
         dismiss();
       }, undefined, true), 'danger'));
     for (const control of [copy, legacyExport, fullExport]) control.disabled = state.coreInvalid;
@@ -1176,7 +1304,7 @@
     reset.hidden = state.coreInvalid || state.extraInvalid;
     showLastBackup();
     const cloudView = cloudSection();
-    view.append(latest, compatible, full, cloudView.section, reset);
+    view.append(latest, compatible, full, recoverySection(), cloudView.section, reset);
     openDialog('Sync / Backup', view, { trigger, focus: state.coreInvalid ? importJson : copy });
     refreshCloud = cloudView.update;
     clearCloudToken = cloudView.clear;
@@ -1213,7 +1341,7 @@
   }));
 
   window.addEventListener('storage', ({ key }) => {
-    if (key === null || key === HunterGist.key) refreshCloud?.();
+    if ([null, HunterGist.key, Store.coreKey, Store.extraKey].includes(key)) void cloud.verifyLocal();
     if (![null, Store.coreKey, Store.extraKey].includes(key)) return;
     try {
       Store.assertCurrent(storage, state.rawCore, state.rawExtra);
@@ -1229,7 +1357,8 @@
   document.addEventListener('visibilitychange', foreground);
   window.addEventListener('focus', foreground);
   window.addEventListener('pageshow', foreground);
-  window.addEventListener('online', cloud.online);
+  window.addEventListener('online', () => { updateCloud(); cloud.online(); });
+  window.addEventListener('offline', updateCloud);
   window.addEventListener('pagehide', (event) => {
     if (!event.persisted && emblemUrl) URL.revokeObjectURL(emblemUrl);
   });
@@ -1241,8 +1370,15 @@
   });
 
   warn(state.warning, Boolean(state.warning));
+  void cloud.verifyLocal();
   renderUltraToggle();
   render();
   foreground();
   void media.ready().then(syncEmblem).catch(() => {});
 })();
+
+if ('serviceWorker' in navigator && ['https:', 'http:'].includes(location.protocol)) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {});
+  });
+}

@@ -312,7 +312,7 @@ test('invalid full backups fail validation without replacing an active save', ()
     (data) => { data.activity.order = ['legacy-01', 'legacy-01']; },
     (data) => { data.progress.skills[0].totalMinutes = -4; },
     (data) => { data.media = { sound: 'bogus' }; },
-    (data) => { data.version = 3; },
+    (data) => { data.version = 4; },
     (data) => { data.version = 1; },
     (data) => { data.activity.practice[firstDay].skills['legacy-01'] = '0'; },
     (data) => { data.activity.practice[firstDay].skills['legacy-01'] = '9007199254740993'; },
@@ -747,9 +747,9 @@ test('v1 local storage and full backups load with exact history, verified undo a
   assert.equal(System.activity(local.extra, '2024-02-28', '__proto__').unattributed, 90n);
   assert.equal(System.skillDayMinutes(local.extra, '2024-02-28', '__proto__'), 0n);
   const rewritten = Store.write(disk, local, { save: local.save, extra: local.extra });
-  assert.equal(JSON.parse(rewritten.rawExtra).version, 2);
+  assert.equal(JSON.parse(rewritten.rawExtra).version, 3);
   assert.equal(rewritten.rawCore, legacyJson);
-  assert.equal(JSON.parse(System.exportBackup(local.save, local.extra)).version, 2);
+  assert.equal(JSON.parse(System.exportBackup(local.save, local.extra)).version, 3);
 });
 
 test('both sides of an interrupted v1 envelope upgrade with the matching undo attribution', () => {
@@ -1050,7 +1050,7 @@ test('Gist decisions distinguish clean pulls, pending pushes, and both kinds of 
   assert.equal(Gist.decide({ ...dirty, conflictVersion: 'r2' }, 'r2', true, true), 'conflict');
 });
 
-test('Gist pulls reject truncated files, public Gists, and invalid or non-v2 backups', () => {
+test('inline Gist parsing rejects incomplete files, public Gists and unsupported formats', () => {
   const snapshot = System.log(withSkill(), System.newExtra(), 'one', 15, firstDay);
   const reply = gistReply(snapshot);
   assert.deepEqual(Gist.readRemote(reply), { save: snapshot.save, extra: snapshot.extra, version: 'revision-1' });
@@ -1065,7 +1065,7 @@ test('Gist pulls reject truncated files, public Gists, and invalid or non-v2 bac
   invalid.activity.days[firstDay].minutes = '14';
   for (const content of ['{', legacyJson, JSON.stringify(v1), JSON.stringify(invalid)]) {
     reply.files[Gist.filename].content = content;
-    assert.throws(() => Gist.readRemote(reply), /valid Full v2 backup/);
+    assert.throws(() => Gist.readRemote(reply), /valid Full v2 or v3 backup/);
   }
   assert.throws(() => Gist.readRemote({ ...reply, files: {} }), /missing/);
 });
@@ -1085,11 +1085,11 @@ test('Gist payloads preserve Unicode and decades of records within the size limi
   assert.ok(Buffer.byteLength(content, 'utf8') < Gist.maxBytes);
   const oversized = {
     ...total,
-    skills: Array.from({ length: 3600 }, (_, index) => ({
+    skills: Array.from({ length: 16000 }, (_, index) => ({
       id: 'skill-' + index, name: '🐉'.repeat(60), totalMinutes: 0, lastLogMinutes: null,
     })),
   };
-  assert.throws(() => Gist.gistBody({ save: oversized, extra: System.newExtra() }), /exceeds 1 MB/);
+  assert.throws(() => Gist.gistBody({ save: oversized, extra: System.newExtra() }), /exceeds 4 MiB/);
 });
 
 test('credentials stay in the dedicated device key and outside portable JSON and Save Codes', async () => {
