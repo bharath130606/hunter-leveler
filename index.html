@@ -5,19 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#030b18">
-  <title>Hunter System v1.0.3</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css">
-  <script src="./titles.js" defer></script>
-  <script src="./logic.js" defer></script>
-  <script src="./system.js" defer></script>
-  <script src="./storage.js" defer></script>
-  <script src="./gist-sync.js" defer></script>
-  <script src="./audio.js" defer></script>
-  <script src="./media.js" defer></script>
-  <script src="./mana.js" defer></script>
-  <script src="./views.js" defer></script>
-  <script src="./app.js" defer></script>
+  <title>Hunter System v1.1 Final Edition</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/hunter-192.png">
+  <link rel="apple-touch-icon" href="./icons/hunter-192.png">
+  <link rel="stylesheet" href="./style.css" integrity="sha256-ma+RbxaWMUq/yV+7TlS0PKxutVyFp6nrrRzrJYd9NQY=">
+  <script src="./titles.js" integrity="sha256-paX4b0jMQlJxckGdEvnzpHUBl/qjt/vl3Ml5kW0hHPM=" defer></script>
+  <script src="./logic.js" integrity="sha256-YH2XA2H9h2jkrGw/Qv5tY963PCIRurqa1PtU2HN9Th4=" defer></script>
+  <script src="./system.js" integrity="sha256-z4YHG1H+XmM6wt2OPnQmdYTN3i8PvawSw3ol+w8WSwU=" defer></script>
+  <script src="./storage.js" integrity="sha256-KtvxQUwjDg9HxMektYsn81dI4njIir84bMwidT1F7lY=" defer></script>
+  <script src="./recovery.js" integrity="sha256-6Z1sgQnQtBHjOOuUP+/z78gvBgJdGiT6NWloMMWoOyY=" defer></script>
+  <script src="./gist-sync.js" integrity="sha256-uEGnZdKta/GnVBVkvpGXGyEJtoJKTpvWhsB+JRRMVRw=" defer></script>
+  <script src="./audio.js" integrity="sha256-n1t3aEh2rZttFGJRbBEhQtzgHnCAf10ThMRXltExOfc=" defer></script>
+  <script src="./media.js" integrity="sha256-q3n2McktbTkWqawSGgT0N54NtPQ64aF83IsfKXlDXlI=" defer></script>
+  <script src="./mana.js" integrity="sha256-veqP1iR12c5RGkwGPtfoq6jeOsEX7mjqHF0t80D/ngo=" defer></script>
+  <script src="./views.js" integrity="sha256-r+XWDL0/sxqAAifjjPXbcFklmDIV+GDZaW1KwoCLTDU=" defer></script>
+  <script src="./app.js" integrity="sha256-rtL+nb8aYeTrDtASiIMcuB4IZr/ZrKDS0Y+uqz4oug4=" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -48,7 +51,7 @@
       </div>
       <div class="toolbar-actions" role="group" aria-label="System controls">
         <button type="button" id="sound" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#mute-icon"></use></svg><span>Sound Off</span></button>
-        <button type="button" id="backup"><svg class="icon" aria-hidden="true"><use href="#backup-icon"></use></svg><span>Backup</span></button>
+        <button type="button" id="backup"><svg class="icon" aria-hidden="true"><use href="#backup-icon"></use></svg><span>Backup</span><i id="sync-indicator" aria-hidden="true"></i></button>
         <button type="button" id="settings"><svg class="icon" aria-hidden="true"><use href="#settings-icon"></use></svg><span>Settings</span></button>
         <button type="button" id="add" class="primary"><svg class="icon" aria-hidden="true"><use href="#plus-icon"></use></svg><span>Add skill</span></button>
       </div>
@@ -160,7 +163,7 @@
         </div>
       </section>
     </main>
-    <footer class="footer"><span>HUNTER SYSTEM / v1.0.3</span><span><i aria-hidden="true"></i> Local save</span></footer>
+    <footer class="footer"><span>Hunter System v1.1 Final Edition</span><span><i aria-hidden="true"></i> Local save</span></footer>
   </div>
 
   <template id="skill-template">

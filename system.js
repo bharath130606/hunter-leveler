@@ -4,9 +4,9 @@ const HunterSystem = ((Hunter, titles) => {
   const milestoneHours = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2000, 5000, 7500, 10000];
   const milestones = milestoneHours.map((hours) => ({ kind: 'milestone', hours, minutes: BigInt(hours) * 60n }));
   const rankIds = Object.freeze(['e', 'd', 'c', 'b', 'a', 's', 'monarch']);
-  const rewardPriority = ['rank', 'title', 'daily', 'level', 'milestone'];
+  const rewardPriority = ['rank', 'title', 'daily', 'level', 'milestone', 'seal', 'goal'];
   const backupFormat = 'hunter-system-full';
-  const activityVersion = 2;
+  const activityVersion = 3;
   const dayLength = 86_400_000;
   const defaultPresets = Object.freeze([15, 30, 60]);
   const legacyPreferences = { hunterName: 'Hunter', theme: 'blue', volume: 40, dailyTarget: 120 };
@@ -108,14 +108,68 @@ const HunterSystem = ((Hunter, titles) => {
     return next;
   }
 
+  const maxGoal = Math.floor(Number.MAX_SAFE_INTEGER / 60);
+  const sealCount = (total) => Number(BigInt(total) >= 600000n ? 10n : BigInt(total) / 60000n);
+
+  function metadata(extra, id) {
+    return extra.meta && Object.hasOwn(extra.meta, id) ? extra.meta[id] : {};
+  }
+
+  function updateSkill(extra, id, updates) {
+    const entry = { ...metadata(extra, id), ...updates };
+    for (const key of Object.keys(entry)) if (entry[key] === null) delete entry[key];
+    validateMeta(entry);
+    return { ...extra, meta: { ...extra.meta, [id]: entry } };
+  }
+
+  function validateMeta(entry) {
+    if (!dictionary(entry) || Object.entries(entry).some(([key, value]) => {
+      if (key === 'archived' || key === 'excluded') return typeof value !== 'boolean';
+      if (key === 'goal') return !integer(value, 1, maxGoal);
+      return key !== 'breakthroughs' || !integer(value, 0, Number.MAX_SAFE_INTEGER);
+    })) throw new Error('Invalid skill settings or count.');
+  }
+
+  function threshold(key) {
+    const index = Number(key.slice(1));
+    if (!Number.isInteger(index) || index < 1 || String(index) !== key.slice(1)) return null;
+    if (key[0] === 'r') return Hunter.ranks[index]?.[0] ?? null;
+    if (key[0] === 't' && index < titles.length) return BigInt(index) * Hunter.MINUTES_PER_TITLE;
+    if (key[0] === 's' && index <= 10) return BigInt(index) * 60000n;
+    return null;
+  }
+
+  function questMinutes(extra, date) {
+    return dayMinutes(extra, date) - BigInt(extra.days[date]?.excluded ?? 0);
+  }
+
   function validateExtra(extra, save, version = activityVersion, previous) {
-    if (version !== 1 && version !== activityVersion) throw new Error('Unsupported activity version.');
+    if (![1, 2, activityVersion].includes(version)) throw new Error('Unsupported activity version.');
     const keys = ['preferences', 'days', 'undo', 'order', 'pins'];
-    if (version === activityVersion) keys.push('practice');
+    if (version >= 2) keys.push('practice');
+    if (version >= 3) for (const key of ['meta', 'journey']) {
+      if (Object.hasOwn(extra ?? {}, key)) keys.push(key);
+    }
     if (!fields(extra, keys) || !dictionary(extra.days) || !dictionary(extra.undo)
-      || (version === activityVersion && !dictionary(extra.practice))) throw new Error('Invalid activity format.');
+      || (version >= 2 && !dictionary(extra.practice))) throw new Error('Invalid activity format.');
     const preferences = validatePreferences(extra.preferences, version);
     const skills = new Map(save.skills.map((skill) => [skill.id, skill]));
+    if (Object.hasOwn(extra, 'meta')) {
+      if (!dictionary(extra.meta)) throw new Error('Invalid skill settings.');
+      for (const [id, entry] of Object.entries(extra.meta)) {
+        if (!skills.has(id)) throw new Error('Unknown skill settings.');
+        validateMeta(entry);
+      }
+    }
+    if (Object.hasOwn(extra, 'journey') && extra.journey !== previous?.journey) {
+      if (!dictionary(extra.journey)) throw new Error('Invalid journey.');
+      for (const [key, date] of Object.entries(extra.journey)) {
+        if (!validDate(date) || !(threshold(key) || (key.startsWith('g:') && Hunter.validId(key.slice(2))
+          && skillDayMinutes(extra, date, key.slice(2)) > 0n))) {
+          throw new Error('Invalid journey achievement.');
+        }
+      }
+    }
     for (const ids of [extra.order, extra.pins]) {
       if (!Array.isArray(ids) || new Set(ids).size !== ids.length || ids.some((id) => !skills.has(id))) {
         throw new Error('Invalid skill order or pins.');
@@ -132,9 +186,11 @@ const HunterSystem = ((Hunter, titles) => {
     for (const date of dailyKeys) {
       const record = extra.days[date];
       if (!validDate(date) || (Object.hasOwn(extra.days, date)
-        && (!fields(record, ['minutes', 'celebrated']) || typeof record.minutes !== 'string'
+        && (!fields(record, version >= 3 && Object.hasOwn(record ?? {}, 'excluded') ? ['minutes', 'celebrated', 'excluded'] : ['minutes', 'celebrated']) || typeof record.minutes !== 'string'
           || !/^(0|[1-9]\d*)$/.test(record.minutes) || typeof record.celebrated !== 'boolean'
           || (record.minutes === '0' && !record.celebrated)))) throw new Error('Invalid daily activity.');
+      if (record && Object.hasOwn(record, 'excluded') && (typeof record.excluded !== 'string'
+        || !/^[1-9]\d*$/.test(record.excluded) || questMinutes(extra, date) < 0n)) throw new Error('Invalid excluded practice.');
       if (!Object.hasOwn(practiceByDay, date)) continue;
       const practice = practiceByDay[date];
       if (!fields(practice, ['skills', 'target']) || !dictionary(practice.skills)
@@ -154,14 +210,28 @@ const HunterSystem = ((Hunter, titles) => {
     }
     const reversible = new Map();
     const migrated = {};
+    const claimed = new Set();
     for (const [id, entry] of Object.entries(extra.undo)) {
-      if (!fields(entry, ['date', 'minutes']) || !validDate(entry.date) || !skills.has(id) || !integer(entry.minutes, 1, 120)
+      const optional = version === 3 ? ['excluded', 'awards', 'goal'].filter((key) => Object.hasOwn(entry ?? {}, key)) : [];
+      if (optional.includes('excluded') && entry.excluded !== true) throw new Error('Invalid log eligibility.');
+      if (optional.includes('awards')) {
+        if (!Array.isArray(entry.awards) || !entry.awards.length || entry.awards.some((key) => {
+          if (typeof key !== 'string' || claimed.has(key) || extra.journey?.[key] !== entry.date
+            || !(threshold(key) || key === 'g:' + id)) return true;
+          claimed.add(key);
+          return false;
+        })) throw new Error('Invalid reversible achievement.');
+      }
+      if (Boolean(entry?.awards?.includes('g:' + id)) !== optional.includes('goal')
+        || (optional.includes('goal') && !integer(entry.goal, 1, maxGoal))) throw new Error('Invalid reversible goal.');
+      if (!fields(entry, ['date', 'minutes', ...optional]) || !validDate(entry.date) || !skills.has(id) || !integer(entry.minutes, 1, 120)
         || skills.get(id).lastLogMinutes !== entry.minutes || !Object.hasOwn(extra.days, entry.date)) {
         throw new Error('Activity does not match the undoable logs.');
       }
-      const count = (reversible.get(entry.date) ?? 0n) + BigInt(entry.minutes);
-      if (count > BigInt(extra.days[entry.date].minutes)) throw new Error('Activity does not cover the undoable logs.');
-      reversible.set(entry.date, count);
+      const bucket = entry.date + (entry.excluded ? 'x' : '');
+      const count = (reversible.get(bucket) ?? 0n) + BigInt(entry.minutes);
+      if (count > (entry.excluded ? BigInt(extra.days[entry.date].excluded ?? 0) : questMinutes(extra, entry.date))) throw new Error('Activity does not cover the undoable logs.');
+      reversible.set(bucket, count);
       if (version === 1) {
         const practice = migrated[entry.date] ??= { skills: {}, target: null };
         Object.defineProperty(practice.skills, id, { value: String(entry.minutes), enumerable: true });
@@ -183,11 +253,11 @@ const HunterSystem = ((Hunter, titles) => {
     } catch {
       throw new Error('Invalid JSON save.');
     }
-    if (fullVersion !== undefined && (value?.format !== backupFormat || value.version !== fullVersion)) {
+    if (fullVersion !== undefined && (value?.format !== backupFormat || !(Array.isArray(fullVersion) ? fullVersion : [fullVersion]).includes(value.version))) {
       throw new Error('Unsupported full backup format.');
     }
     if (value?.format !== backupFormat) return { save: Hunter.validateSave(value), extra: null };
-    if (!fields(value, ['format', 'version', 'progress', 'activity']) || ![1, activityVersion].includes(value.version)) {
+    if (!fields(value, ['format', 'version', 'progress', 'activity']) || ![1, 2, activityVersion].includes(value.version)) {
       throw new Error('Unsupported full backup format.');
     }
     const save = Hunter.validateSave(value.progress);
@@ -333,32 +403,68 @@ const HunterSystem = ((Hunter, titles) => {
     if (!events.length) return null;
     const kind = rewardPriority.find((candidate) => events.some((event) => event.kind === candidate));
     const monarch = events.some((event) => event.kind === 'rank' && event.to === Hunter.ranks.at(-1)[1]);
-    return { kind, effect: monarch ? 'monarch' : kind, events, preview: false };
+    return { kind, effect: monarch ? 'monarch' : ['goal', 'seal'].includes(kind) ? 'milestone' : kind, events, preview: false };
   }
 
   function log(save, extra, id, input, date) {
     if (!validDate(date)) throw new Error('This device has an invalid local date.');
-    const result = Hunter.logMinutes(save, id, input);
+    const result = Hunter.logMinutes(save, id, input, extra);
     const skill = result.save.skills.find((item) => item.id === id);
     const minutes = skill.lastLogMinutes;
     const previousSkill = skill.totalMinutes - minutes;
-    const previousOverall = Hunter.overallMinutes(save);
-    const previousDay = dayMinutes(extra, date);
-    const currentDay = previousDay + BigInt(minutes);
+    const previousOverall = Hunter.overallMinutes(save, extra);
+    const eligible = Hunter.included(extra, id);
+    const previousDay = questMinutes(extra, date);
+    const delta = eligible ? BigInt(minutes) : 0n;
+    const currentDay = previousDay + delta;
+    const afterOverall = previousOverall + delta;
     const target = BigInt(extra.preferences.dailyTarget);
     const wasCelebrated = extra.days[date]?.celebrated ?? false;
     const completed = !wasCelebrated && previousDay < target && currentDay >= target;
     const events = [
       ...result.upgrades,
       ...milestoneEvents('skill', previousSkill, skill.totalMinutes),
-      ...milestoneEvents('overall', previousOverall, previousOverall + BigInt(minutes)),
+      ...milestoneEvents('overall', previousOverall, afterOverall),
     ];
+    const entry = { date, minutes };
+    const record = { minutes: String(dayMinutes(extra, date) + BigInt(minutes)), celebrated: wasCelebrated || completed };
+    const excluded = BigInt(extra.days[date]?.excluded ?? 0) + (eligible ? 0n : BigInt(minutes));
+    if (excluded) record.excluded = String(excluded);
+    if (!eligible) entry.excluded = true;
+    let journey = extra.journey;
+    function earn(key) {
+      if (journey?.[key]) return false;
+      journey = { ...journey, [key]: date };
+      (entry.awards ??= []).push(key);
+      return true;
+    }
+    for (const [target, before, after] of [['skill', previousSkill, skill.totalMinutes], ['overall', previousOverall, afterOverall]]) {
+      const from = sealCount(before);
+      const to = sealCount(after);
+      if (to > from) {
+        events.push({ kind: 'seal', target, from, to });
+        if (target === 'overall') earn('s' + to);
+      }
+    }
+    if (eligible) {
+      for (const event of result.upgrades) {
+        if (event.target !== 'overall') continue;
+        if (event.kind === 'rank') earn('r' + Hunter.ranks.findIndex(([, name]) => name === event.to));
+        if (event.kind === 'title') earn('t' + Hunter.titleIndex(afterOverall));
+      }
+    }
+    const goal = metadata(extra, id).goal;
+    if (goal && previousSkill < goal * 60 && skill.totalMinutes >= goal * 60 && earn('g:' + id)) {
+      entry.goal = goal;
+      events.push({ kind: 'goal', target: 'skill', from: previousSkill, to: skill.totalMinutes });
+    }
     if (completed) events.push({ kind: 'daily', target: 'daily', from: previousDay, to: currentDay, goal: target });
     return {
       save: result.save,
       extra: changeDay(extra, date, {
-        days: { ...extra.days, [date]: { minutes: String(currentDay), celebrated: wasCelebrated || completed } },
-        undo: { ...extra.undo, [id]: { date, minutes } },
+        days: { ...extra.days, [date]: record },
+        undo: { ...extra.undo, [id]: entry },
+        ...(journey && { journey }),
         practice: setSkillDay(extra, date, id, skillDayMinutes(extra, date, id) + BigInt(minutes), Number(target)),
       }),
       minutes,
@@ -378,20 +484,36 @@ const HunterSystem = ((Hunter, titles) => {
     delete undoable[id];
     if (remaining === 0n && !days[date].celebrated) delete days[date];
     else days[date] = { ...days[date], minutes: String(remaining) };
+    if (days[date] && log.excluded) {
+      const excluded = BigInt(days[date].excluded) - BigInt(minutes);
+      if (excluded) days[date].excluded = String(excluded);
+      else delete days[date].excluded;
+    }
+    let journey = extra.journey;
+    for (const key of log.awards ?? []) {
+      const valid = key === 'g:' + id ? next.skills.find((skill) => skill.id === id).totalMinutes >= log.goal * 60
+        : Hunter.overallMinutes(next, extra) >= threshold(key);
+      if (!valid) {
+        journey = { ...journey };
+        delete journey[key];
+      }
+    }
     const practice = setSkillDay(extra, date, id, skillDayMinutes(extra, date, id) - BigInt(minutes), extra.practice[date].target);
-    return { save: next, extra: changeDay(extra, date, { days, undo: undoable, practice }) };
+    return { save: next, extra: changeDay(extra, date, { days, undo: undoable, practice, ...(journey && { journey }) }) };
   }
 
   function remove(save, extra, id) {
     const undoable = { ...extra.undo };
     delete undoable[id];
+    const clean = { ...extra };
+    if (extra.meta) { clean.meta = { ...extra.meta }; delete clean.meta[id]; }
     return {
       save: Hunter.deleteSkill(save, id),
-      extra: { ...extra, undo: undoable, order: extra.order.filter((item) => item !== id), pins: extra.pins.filter((item) => item !== id) },
+      extra: { ...clean, undo: undoable, order: extra.order.filter((item) => item !== id), pins: extra.pins.filter((item) => item !== id) },
     };
   }
 
-  function orderedSkills(save, extra) {
+  function orderedSkills(save, extra, includeArchived = false) {
     const byId = new Map(save.skills.map((skill) => [skill.id, skill]));
     const ids = new Set([...extra.order, ...byId.keys()]);
     const pins = new Set(extra.pins);
@@ -399,7 +521,7 @@ const HunterSystem = ((Hunter, titles) => {
     const others = [];
     for (const id of ids) {
       const skill = byId.get(id);
-      if (skill) (pins.has(id) ? pinned : others).push(skill);
+      if (skill && (includeArchived || !metadata(extra, id).archived)) (pins.has(id) ? pinned : others).push(skill);
     }
     return [...pinned, ...others];
   }
@@ -416,7 +538,9 @@ const HunterSystem = ((Hunter, titles) => {
     if (index === -1 || ![-1, 1].includes(direction) || !neighbor
       || extra.pins.includes(neighbor) !== extra.pins.includes(id)) return extra;
     [order[index], order[index + direction]] = [neighbor, id];
-    return { ...extra, order };
+    const all = orderedSkills(save, extra, true).map((skill) => skill.id);
+    let active = 0;
+    return { ...extra, order: all.map((key) => metadata(extra, key).archived ? key : order[active++]) };
   }
 
   function preview(effect) {
@@ -453,7 +577,7 @@ const HunterSystem = ((Hunter, titles) => {
   }
 
   return {
-    activityVersion, rankIds, titleCount: titles.length, defaultPresets, newExtra, withPreferences,
+    changedDay: (extra) => changes.get(extra), metadata, updateSkill, maxGoal, sealCount, questMinutes, activityVersion, rankIds, titleCount: titles.length, defaultPresets, newExtra, withPreferences,
     parsePresets, validateExtra, validatePreferences, exportBackup, readBackup,
     dateKey, datesEnding, weekday, dayMinutes, skillDayMinutes, lastPracticed, percentTenths,
     dailyCompletion, activity, intensity, records, titleAt, roadmap, nextAwakening,
