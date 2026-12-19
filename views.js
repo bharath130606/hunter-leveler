@@ -13,8 +13,10 @@ const HunterViews = (() => {
     title: 'NEW TITLE UNLOCKED!',
     daily: 'DAILY QUEST COMPLETE!',
     milestone: 'MILESTONE REACHED!',
+    seal: 'MASTERY SEAL UNLOCKED!',
+    goal: 'PERSONAL GOAL COMPLETE!',
   };
-  const rewardLabels = { level: 'Level', rank: 'Rank', title: 'Title', daily: 'Today', milestone: 'Practice' };
+  const rewardLabels = { level: 'Level', rank: 'Rank', title: 'Title', daily: 'Today', milestone: 'Practice', goal: 'Personal goal', seal: 'Mastery Seal' };
 
   function el(tag, className = '', text) {
     const node = document.createElement(tag);
@@ -117,7 +119,7 @@ const HunterViews = (() => {
     meter(panel.querySelector('.xp .meter'), progress.xpIntoLevel, xpPerLevel, xp);
   }
 
-  function codex(save, initialId = '') {
+  function codex(save, extra, initialId = '') {
     const view = el('div');
     const picker = el('label', 'field', 'View progression for');
     const select = el('select');
@@ -136,7 +138,7 @@ const HunterViews = (() => {
 
     function render() {
       const skill = save.skills.find(({ id }) => id === select.value);
-      const minutes = skill ? BigInt(skill.totalMinutes) : Hunter.overallMinutes(save);
+      const minutes = skill ? BigInt(skill.totalMinutes) : Hunter.overallMinutes(save, extra);
       const { titleIndex, rankIndex, nextTitle, nextRank } = HunterSystem.roadmap(minutes);
       const { title } = HunterSystem.titleAt(titleIndex);
       const [, rank] = Hunter.ranks[rankIndex];
@@ -221,7 +223,7 @@ const HunterViews = (() => {
     return view;
   }
 
-  function battleReport(date, activity, names) {
+  function battleReport(date, activity, names, eligible) {
     const { total, contributions, unattributed, target } = activity;
     const time = el('time', '', calendarDate.format(new Date(date + 'T00:00:00Z')));
     time.dateTime = date;
@@ -233,9 +235,10 @@ const HunterViews = (() => {
     }
     for (const [id, minutes] of contributions) row(names.get(id) ?? 'Deleted skill', compactDuration(minutes));
     if (unattributed) row('Unattributed practice', compactDuration(unattributed));
+    if (eligible !== total) row('Daily Quest eligible', compactDuration(eligible));
     row('Daily target', target === null ? 'Unknown' : compactDuration(target));
     if (target !== null) {
-      const completion = HunterSystem.dailyCompletion(total, BigInt(target));
+      const completion = HunterSystem.dailyCompletion(eligible, BigInt(target));
       row('Completion', percent(completion.percent) + (completion.reached ? ' · Reached' : ' · Below target'));
     }
     return { time, total: el('strong', '', 'Total practice: ' + compactDuration(total)), details };
@@ -319,7 +322,7 @@ const HunterViews = (() => {
       selected = index;
       cells[index].tabIndex = 0;
       cells[index].setAttribute('aria-pressed', 'true');
-      const { time, total, details } = battleReport(dates[index], activity[index], names);
+      const { time, total, details } = battleReport(dates[index], activity[index], names, HunterSystem.questMinutes(extra, dates[index]));
       selectedSummary.replaceChildren(time, total);
       reportBody.replaceChildren(details);
     }
@@ -387,13 +390,13 @@ const HunterViews = (() => {
     return graph;
   }
 
-  function mastery(save) {
+  function mastery(save, extra) {
     const view = el('div');
-    const total = Hunter.overallMinutes(save);
-    const skills = [...save.skills].sort((a, b) => b.totalMinutes - a.totalMinutes);
+    const total = Hunter.overallMinutes(save, extra);
+    const skills = save.skills.filter(({ id }) => Hunter.included(extra, id)).sort((a, b) => b.totalMinutes - a.totalMinutes);
     const practiced = skills.filter(({ totalMinutes }) => totalMinutes > 0);
     const top = practiced.slice(0, 6);
-    view.append(el('h3', '', 'Hunter Power Distribution'), el('p', 'view-detail', 'Share of lifetime practice across active skills.'));
+    view.append(el('h3', '', 'Hunter Power Distribution'), el('p', 'view-detail', 'Share of eligible lifetime practice, including archived skills.'));
     if (top.length >= 3) {
       view.append(radar(top), el('p', 'view-detail mastery-legend', 'The chart shows up to six skills. The outer ring matches the highest practice total.'));
     }
@@ -417,8 +420,38 @@ const HunterViews = (() => {
       row.append(label, value, rail);
       list.append(row);
     });
-    view.append(list);
+    view.append(seals(total), list);
     return view;
+  }
+
+  function seals(total) {
+    const count = HunterSystem.sealCount(total);
+    const group = el('div', 'seals');
+    group.append(el('p', 'view-detail', 'Mastery Seals · ' + count + ' / 10'));
+    for (let index = 1; index <= count; index++) {
+      const mark = svg('svg', { viewBox: '0 0 36 36', role: 'img', 'aria-label': 'Mastery Seal ' + index + ', ' + index + ',000 hours' });
+      const sides = 3 + (index - 1) % 5;
+      const points = Array.from({ length: sides }, (_, n) => {
+        const angle = Math.PI * 2 * n / sides - Math.PI / 2;
+        return (18 + 14 * Math.cos(angle)) + ',' + (18 + 14 * Math.sin(angle));
+      }).join(' ');
+      mark.append(svg('polygon', { points }), svg('path', { d: 'M18 9l5 10-5 6-5-6zM18 9v16' }));
+      if (index > 5) mark.append(svg('circle', { cx: 18, cy: 18, r: 16 }));
+      group.append(mark);
+    }
+    return group;
+  }
+
+  function journey(save, extra) {
+    const list = el('ol', 'journey');
+    const names = new Map(save.skills.map(({ id, name }) => [id, name]));
+    for (const [key, date] of Object.entries(extra.journey ?? {}).sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))) {
+      const index = Number(key.slice(1));
+      const label = key.startsWith('g:') ? 'First personal goal · ' + (names.get(key.slice(2)) ?? 'Deleted skill')
+        : key[0] === 'r' ? Hunter.ranks[index][1] : key[0] === 't' ? HunterSystem.titleAt(index).title : 'Mastery Seal ' + index;
+      list.append(el('li', '', dateText(date, true) + ' · ' + label));
+    }
+    return list.childElementCount ? list : el('p', 'view-detail', 'New rank, title, seal and first goal dates will appear here.');
   }
 
   function rewardContent(reward, skillName) {
@@ -434,7 +467,7 @@ const HunterViews = (() => {
       for (const event of events) {
         const { kind, from, to } = event;
         const line = el('p');
-        const format = kind === 'daily' || kind === 'milestone' ? hours : kind === 'level' ? number.format : String;
+        const format = ['daily', 'milestone', 'goal'].includes(kind) ? hours : kind === 'level' ? number.format : String;
         line.append(el('strong', '', rewardLabels[kind]), format(from) + ' → ' + format(to));
         if (kind === 'daily') line.append(' · ' + hours(event.goal) + ' target');
         if (kind === 'milestone') line.append(' · ' + number.format(event.hours) + ' h milestone');
@@ -447,6 +480,6 @@ const HunterViews = (() => {
 
   return {
     el, button, icon, number, hours, remaining, compactDuration, percent, dayLabel, dateText,
-    field, meter, renderProgress, codex, records, calendar, mastery, rewardNames, rewardContent,
+    field, meter, renderProgress, codex, records, calendar, mastery, seals, journey, rewardNames, rewardContent,
   };
 })();

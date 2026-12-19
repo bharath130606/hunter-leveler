@@ -33,8 +33,12 @@ const Hunter = ((titles) => {
     return { xp, level, xpIntoLevel: Number(xp % levelCost), rank, title: titles[titleIndex(minutes)] };
   }
 
-  function overallMinutes(save) {
-    return save.skills.reduce((total, skill) => total + BigInt(skill.totalMinutes), 0n);
+  function included(extra, id) {
+    return !extra?.meta || !Object.hasOwn(extra.meta, id) || !extra.meta[id].excluded;
+  }
+
+  function overallMinutes(save, extra) {
+    return save.skills.reduce((total, skill) => total + (included(extra, skill.id) ? BigInt(skill.totalMinutes) : 0n), 0n);
   }
 
   function emptySave() {
@@ -116,20 +120,20 @@ const Hunter = ((titles) => {
       .map((kind) => ({ kind, target, from: before[kind], to: after[kind] }));
   }
 
-  function logMinutes(save, id, input) {
+  function logMinutes(save, id, input, extra) {
     const minutes = parseMinutes(input);
     const skill = findSkill(save, id);
     const totalMinutes = skill.totalMinutes + minutes;
     if (!Number.isSafeInteger(totalMinutes)) throw new Error('This total cannot be stored exactly.');
 
     const next = replaceSkill(save, { ...skill, totalMinutes, lastLogMinutes: minutes });
-    const previousOverall = overallMinutes(save);
+    const previousOverall = overallMinutes(save, extra);
     return {
       save: next,
       upgrades: [
         ...upgrades('skill', progress(skill.totalMinutes), progress(totalMinutes)),
-        ...upgrades('overall', progress(previousOverall, OVERALL_XP_PER_LEVEL),
-          progress(previousOverall + BigInt(minutes), OVERALL_XP_PER_LEVEL)),
+        ...(included(extra, id) ? upgrades('overall', progress(previousOverall, OVERALL_XP_PER_LEVEL),
+          progress(previousOverall + BigInt(minutes), OVERALL_XP_PER_LEVEL)) : []),
       ],
     };
   }
@@ -199,7 +203,7 @@ const Hunter = ((titles) => {
 
   return {
     XP_PER_LEVEL, OVERALL_XP_PER_LEVEL, MINUTES_PER_TITLE, ranks, starterSkills, progress, titleIndex,
-    overallMinutes, emptySave, parseMinutes, validId, addSkill, filterSkills, renameSkill, deleteSkill,
+    included, overallMinutes, emptySave, parseMinutes, validId, addSkill, filterSkills, renameSkill, deleteSkill,
     undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
   };
 })(typeof module === 'undefined' ? HUNTER_TITLES : require('./titles.js'));

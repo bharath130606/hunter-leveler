@@ -1,0 +1,14 @@
+{
+  "id": "./",
+  "name": "Hunter System v1.1 Final Edition",
+  "short_name": "Hunter System",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#030b18",
+  "theme_color": "#030b18",
+  "icons": [
+    { "src": "./icons/hunter-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/hunter-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
