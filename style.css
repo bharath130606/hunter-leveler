@@ -89,7 +89,7 @@ body::before {
 h1, h2, h3, p, dl, dd { margin: 0; }
 h1, h2, h3, dd, dt, p, label, li { overflow-wrap: anywhere; }
 
-.sr-only {
+.sr-only, [data-ultra] .skill-heading [data-field="rank"] {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -454,7 +454,8 @@ button.danger { color: var(--danger); }
 }
 .section-heading .text-button { color: var(--accent); }
 .skill-search { margin-bottom: .85rem; }
-.skill-search-field { position: relative; width: min(100%, 24rem); }
+.skill-search-row { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.skill-search-field { position: relative; flex: 1 1 9rem; min-width: 0; max-width: 24rem; }
 .skill-search-field input[type="search"] {
   border-color: var(--strong-line);
   padding-inline-end: 3.25rem;
@@ -497,6 +498,7 @@ button.danger { color: var(--danger); }
 .skill-identity { flex: 1; min-width: 0; }
 .skill-identity h3 { font: 700 1.33rem/1.16 var(--label); }
 .skill-identity .title { margin-top: .14rem; }
+.compact-rank { display: none; }
 .mini-crest {
   flex: none;
   width: 2.5rem;
@@ -602,7 +604,10 @@ input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--accent)
 .choice-row, .archive-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
 .archive-actions { flex-direction: column; }
 .archive-actions button { justify-content: space-between; padding-inline: .85rem; }
-.choice-row button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.choice-row button[aria-pressed="true"], #toggle-ultra-compact[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .settings-block, .backup-block { border-bottom: 1px solid var(--line); padding: .75rem 0; }
 .settings-block:first-child, .backup-block:first-child { padding-top: 0; }
 .settings-block:last-child, .backup-block:last-child { border: 0; padding-bottom: 0; }
@@ -782,25 +787,55 @@ input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--accent)
 .skill-grid[data-ultra] .skill {
   --cut: 9px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) clamp(11rem, 28%, 19rem) auto;
+  grid-template-areas: "identity level progress log";
   align-items: center;
   gap: .35rem .7rem;
   padding: .2rem .65rem;
   contain-intrinsic-size: auto 44px;
 }
-[data-ultra] .skill-heading { min-width: 0; }
+[data-ultra] .skill-heading { grid-area: identity; min-width: 0; align-items: center; gap: .45rem; }
+[data-ultra] .skill-identity { flex: 0 1 auto; }
 [data-ultra] .skill-heading h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.07rem; }
-[data-ultra] .skill .stats { display: block; margin: 0; padding: 0; }
+[data-ultra] .skill-heading .rank { flex: none; max-width: none; padding: .15rem .32rem; white-space: nowrap; }
+[data-ultra] .skill-heading .rank::before { display: none; }
+[data-ultra] .compact-rank { display: inline; }
+[data-ultra] .skill .stats { grid-area: level; display: block; margin: 0; padding: 0; }
 [data-ultra] .stats > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .35rem; }
 [data-ultra] .skill .stats dd { font-size: 1.05rem; margin: 0; }
-[data-ultra] .quick-log { display: block; margin: 0; }
+[data-ultra] .skill[data-wide-level] .level { font-size: .9rem; }
+[data-ultra] .xp { grid-area: progress; }
+[data-ultra] .xp-caption { margin-bottom: .18rem; }
+[data-ultra] .xp-caption span:first-child { display: none; }
+[data-ultra] .xp-caption span:last-child { font-size: .78rem; }
+[data-ultra] .xp .meter { height: 7px; }
+[data-ultra] .xp-float {
+  inset: 0 0 auto auto;
+  translate: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: .78rem;
+}
+[data-ultra] .quick-log { grid-area: log; display: block; margin: 0; }
 [data-ultra] .quick-log button { padding-inline: .65rem; }
-[data-ultra] .skill :is(.mini-crest, .title, .rank, .practice-stat, .xp,
+[data-ultra] .skill :is(.mini-crest, .title, .practice-stat,
   [data-preset], .skill-activity, .awakening, .skill-actions) { display: none; }
+
+@media (max-width: 36rem) {
+  .skill-grid[data-ultra] .skill {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+    grid-template-areas: "identity level log" "progress progress log";
+    gap: .2rem .55rem;
+    padding-block: .32rem;
+    contain-intrinsic-size: auto 46px;
+  }
+  [data-ultra] .skill .stats { max-width: 8rem; }
+}
 
 .preset-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin-top: .55rem; }
 .preset-fields .field { margin: 0; min-width: 0; }
-.mode-settings button span { color: var(--muted); font: 400 .82rem/1 var(--mono); }
+.mode-settings button span, #toggle-ultra-compact span { color: var(--muted); font: 400 .82rem/1 var(--mono); }
 .mode-settings .target-form { flex: 1 0 100%; min-width: 0; }
 .backup-latest { margin-bottom: .15rem; padding-bottom: .5rem; border-bottom: 1px solid var(--line); }
 

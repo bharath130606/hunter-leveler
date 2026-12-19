@@ -20,6 +20,7 @@
   const grid = byId('skill-grid');
   const search = byId('skill-search');
   const query = byId('skill-query');
+  const ultraToggle = byId('toggle-ultra-compact');
   const clearSearch = byId('skill-clear');
   const matchCount = byId('skill-match-count');
   const noMatches = byId('skill-no-matches');
@@ -30,6 +31,7 @@
   const crestImage = byId('custom-emblem');
   const cards = new Map();
   const cardData = new WeakMap();
+  const xpNoticeTimers = new WeakMap();
   const ambient = HunterMana.attach(byId('mana'));
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const media = HunterMedia.create();
@@ -186,6 +188,20 @@
       control.textContent = 'Custom';
       control.removeAttribute('aria-label');
     }
+  }
+
+  function renderUltraToggle() {
+    const enabled = grid.hasAttribute('data-ultra');
+    ultraToggle.setAttribute('aria-pressed', String(enabled));
+    ultraToggle.querySelector('span').textContent = enabled ? 'On' : 'Off';
+  }
+
+  function toggleUltraCompact() {
+    const enabled = !grid.hasAttribute('data-ultra');
+    storage.setItem(ultraKey, String(enabled));
+    grid.toggleAttribute('data-ultra', enabled);
+    renderUltraToggle();
+    cards.forEach(renderListButton);
   }
 
   function renderSkillSearch() {
@@ -484,11 +500,19 @@
   }
 
   function logEffect(card, delta, trigger) {
-    if (!card || !card.animate || reduceMotion.matches || grid.hasAttribute('data-ultra')) return;
+    if (!card) return;
     const pop = card.querySelector('.xp-float');
-    for (const animation of pop.getAnimations()) animation.cancel();
+    clearTimeout(xpNoticeTimers.get(pop));
+    for (const animation of pop.getAnimations?.() ?? []) animation.cancel();
     pop.textContent = '+' + number.format(delta) + ' XP';
     pop.hidden = false;
+    if (!pop.animate || reduceMotion.matches) {
+      xpNoticeTimers.set(pop, setTimeout(() => {
+        pop.hidden = true;
+        xpNoticeTimers.delete(pop);
+      }, 1200));
+      return;
+    }
     const animation = pop.animate([
       { opacity: .2, transform: 'translateY(1px)' },
       { opacity: 1, transform: 'translateY(0)', offset: .18 },
@@ -868,12 +892,8 @@
       const stateLabel = el('span');
       stateLabel.setAttribute('aria-hidden', String(available));
       const toggle = button(label, () => run(async () => {
-        if (key === 'ultra') {
-          const enabled = !grid.hasAttribute('data-ultra');
-          storage.setItem(ultraKey, String(enabled));
-          grid.toggleAttribute('data-ultra', enabled);
-          cards.forEach(renderListButton);
-        } else await preferences({ [key]: !state.extra.preferences[key] });
+        if (key === 'ultra') toggleUltraCompact();
+        else await preferences({ [key]: !state.extra.preferences[key] });
         update();
       }));
       function update() {
@@ -1178,6 +1198,7 @@
   entry('calendar', openRecords);
   entry('settings', openSettings);
   entry('backup', backup);
+  entry('toggle-ultra-compact', () => run(toggleUltraCompact));
   byId('sound').addEventListener('click', () => run(toggleSound));
   byId('toggle-status').addEventListener('click', () => run(() => preferences({ collapsed: !state.extra.preferences.collapsed })));
   byId('reload').addEventListener('click', () => window.location.reload());
@@ -1220,6 +1241,7 @@
   });
 
   warn(state.warning, Boolean(state.warning));
+  renderUltraToggle();
   render();
   foreground();
   void media.ready().then(syncEmblem).catch(() => {});

@@ -128,12 +128,17 @@
           <h2 id="skills-title">Skills</h2>
           <button type="button" id="archives" class="text-button">Hunter archives <svg class="icon" aria-hidden="true"><use href="#arrow-icon"></use></svg></button>
         </div>
-        <div class="skill-search" id="skill-search" role="search" aria-label="Skills" hidden>
-          <div class="skill-search-field">
-            <label class="sr-only" for="skill-query">Search skills</label>
-            <input id="skill-query" type="search" placeholder="Search skills" autocomplete="off" spellcheck="false"
-              aria-controls="skill-grid" aria-keyshortcuts="/">
-            <button type="button" class="icon-button" id="skill-clear" aria-label="Clear skill search" hidden>×</button>
+        <div class="skill-search" id="skill-search" hidden>
+          <div class="skill-search-row">
+            <div class="skill-search-field" role="search" aria-label="Skills">
+              <label class="sr-only" for="skill-query">Search skills</label>
+              <input id="skill-query" type="search" placeholder="Search skills" autocomplete="off" spellcheck="false"
+                aria-controls="skill-grid" aria-keyshortcuts="/">
+              <button type="button" class="icon-button" id="skill-clear" aria-label="Clear skill search" hidden>×</button>
+            </div>
+            <button type="button" id="toggle-ultra-compact" aria-pressed="false" aria-controls="skill-grid">
+              Ultra-Compact List <span aria-hidden="true">Off</span>
+            </button>
           </div>
           <p id="skill-match-count" role="status"></p>
         </div>
@@ -167,7 +172,9 @@
             <h3 data-field="name" dir="auto"></h3>
             <p class="title" data-field="title"></p>
           </div>
-          <span class="rank" data-field="rank"></span>
+          <span class="rank">
+            <span data-field="rank"></span><span class="compact-rank" aria-hidden="true"></span>
+          </span>
         </div>
         <dl class="stats">
           <div><dt>Level</dt><dd class="level" data-field="level"></dd></div>
@@ -175,7 +182,7 @@
         </dl>
         <div class="xp">
           <div class="xp-caption"><span>Level XP</span><span data-field="xp"></span></div>
-          <div class="meter" role="progressbar" aria-label="Current level XP" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
+          <div class="meter" role="progressbar" aria-label="XP toward next skill level" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="0"><span class="meter-fill"></span></div>
           <output class="xp-float" aria-hidden="true" hidden></output>
         </div>
         <div class="quick-log" aria-label="Quick log" role="group">

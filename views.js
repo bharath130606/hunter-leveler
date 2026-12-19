@@ -104,6 +104,11 @@ const HunterViews = (() => {
     panel.toggleAttribute('data-wide-level', level.length > 4);
     panel.querySelector('.crest-ref').setAttribute('href', './crests.svg#' + rankId);
     field(panel, 'rank', progress.rank);
+    const compactRank = panel.querySelector('.compact-rank');
+    if (compactRank) {
+      compactRank.textContent = '[' + (rankId === 'monarch' ? 'Monarch' : rankId.toUpperCase()) + ']';
+      compactRank.title = progress.rank;
+    }
     field(panel, 'title', progress.title);
     field(panel, 'level', level);
     field(panel, 'hours', hours(minutes));
