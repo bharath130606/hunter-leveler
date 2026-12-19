@@ -18,6 +18,13 @@
   const dialogStatus = byId('dialog-status');
   const status = byId('status');
   const grid = byId('skill-grid');
+  const search = byId('skill-search');
+  const query = byId('skill-query');
+  const clearSearch = byId('skill-clear');
+  const matchCount = byId('skill-match-count');
+  const noMatches = byId('skill-no-matches');
+  const noMatchesText = byId('skill-no-matches-text');
+  let orderedSkills = [];
   try { grid.toggleAttribute('data-ultra', storage.getItem(ultraKey) === 'true'); } catch { /* The default list still works. */ }
   const overall = byId('overall');
   const crestImage = byId('custom-emblem');
@@ -41,6 +48,32 @@
   let lastOverall;
   let lastPresets;
   let refreshRecords;
+  let refreshCloud;
+  let clearCloudToken;
+  const cloud = HunterGist.create({
+    storage,
+    locks: navigator.locks,
+    getLocal() {
+      let local = state;
+      try {
+        Store.assertCurrent(storage, local.rawCore, local.rawExtra);
+      } catch {
+        local = Store.read(storage);
+      }
+      if (local.coreInvalid || local.extraInvalid || local.warning) {
+        throw new Error('Review the local save warning or restore a backup before syncing.');
+      }
+      return local;
+    },
+    applyRemote(local, incoming) {
+      state = Store.write(storage, local, incoming, { replace: true });
+      warn('');
+      render();
+      refreshRecords?.();
+      return state;
+    },
+    onChange: () => refreshCloud?.(),
+  });
   let listMinutes = System.defaultPresets[0];
   try {
     listMinutes = Hunter.parseMinutes(storage.getItem(listMinutesKey) ?? listMinutes);
@@ -155,6 +188,47 @@
     }
   }
 
+  function renderSkillSearch() {
+    const text = query.value.trim();
+    const matches = Hunter.filterSkills(orderedSkills, text);
+    const matchingIds = new Set(matches.map(({ id }) => id));
+    search.hidden = !orderedSkills.length;
+    clearSearch.hidden = !query.value;
+    for (const [id, card] of cards) {
+      const slot = card.parentElement;
+      const hidden = !matchingIds.has(id);
+      if (slot.hidden !== hidden) slot.hidden = hidden;
+    }
+    const filtering = !search.hidden && Boolean(text);
+    const count = filtering ? 'Showing ' + matches.length + ' of ' + orderedSkills.length + ' skills' : '';
+    if (matchCount.textContent !== count) matchCount.textContent = count;
+    noMatches.hidden = !filtering || Boolean(matches.length);
+    if (!noMatches.hidden) noMatchesText.textContent = 'No skills match “' + text + '”';
+  }
+
+  function resetSearch() {
+    query.value = '';
+    renderSkillSearch();
+    query.focus({ preventScroll: true });
+  }
+
+  query.addEventListener('input', renderSkillSearch);
+  query.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && query.value && !event.isComposing) {
+      event.preventDefault();
+      resetSearch();
+    }
+  });
+  clearSearch.addEventListener('click', resetSearch);
+  byId('skill-reset-search').addEventListener('click', resetSearch);
+  document.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.key !== '/' || event.altKey || event.ctrlKey
+      || event.metaKey || search.hidden || dialog.open
+      || event.target.closest?.('input, textarea, select') || event.target.isContentEditable) return;
+    event.preventDefault();
+    query.focus();
+  });
+
   function render() {
     const { save, extra, coreInvalid } = state;
     const { theme, hunterName, volume, compact, collapsed, presets } = extra.preferences;
@@ -182,23 +256,26 @@
     const ids = new Set(save.skills.map(({ id }) => id));
     for (const [id, card] of cards) {
       if (!ids.has(id)) {
-        card.remove();
+        card.parentElement.remove();
         cards.delete(id);
       }
     }
 
     const pinned = new Set(extra.pins);
-    System.orderedSkills(save, extra).forEach((skill, index) => {
+    orderedSkills = System.orderedSkills(save, extra);
+    orderedSkills.forEach((skill, index) => {
       const { id, name, totalMinutes, lastLogMinutes } = skill;
       let card = cards.get(id);
       const newCard = !card;
       if (!card) {
-        card = byId('skill-template').content.firstElementChild.cloneNode(true);
+        const slot = byId('skill-template').content.firstElementChild.cloneNode(true);
+        card = slot.firstElementChild;
         card.dataset.id = id;
         cards.set(id, card);
         renderListButton(card);
       }
-      if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] ?? null);
+      const slot = card.parentElement;
+      if (grid.children[index] !== slot) grid.insertBefore(slot, grid.children[index] ?? null);
       if (newCard || lastPresets !== presets) {
         card.querySelectorAll('[data-preset]').forEach((control, index) => {
           setLogDuration(control, presets[index]);
@@ -218,13 +295,16 @@
       card.querySelector('.pin-indicator').parentElement.title = pinned.has(id) ? 'Pinned skill' : '';
     });
     lastPresets = presets;
+    renderSkillSearch();
   }
 
   function commit(change, { replace = false, notice = '', announceOnly = false } = {}) {
     return Store.exclusive(navigator.locks, () => {
       refreshDay();
       const result = change(state.save, state.extra);
+      const previous = state;
       state = Store.write(storage, state, result, { replace });
+      if (state.rawCore !== previous.rawCore || state.rawExtra !== previous.rawExtra) cloud.localChanged();
       warn('');
       render();
       feedback(status, notice, false, announceOnly);
@@ -267,6 +347,8 @@
     else delete dialog.dataset.effect;
     rewardBack = back;
     refreshRecords = undefined;
+    clearCloudToken?.();
+    clearCloudToken = refreshCloud = undefined;
     dialogBody.replaceChildren(content);
     feedback(dialogStatus);
     if (!dialog.open) {
@@ -292,8 +374,13 @@
     if (dialog.open) return;
     rewardBack = undefined;
     refreshRecords = undefined;
-    const target = returnFocus?.isConnected && !returnFocus.closest('[hidden]') && !returnFocus.disabled ? returnFocus : byId('add');
-    target.focus({ preventScroll: true });
+    clearCloudToken?.();
+    clearCloudToken = refreshCloud = undefined;
+    if (returnFocus?.isConnected && !returnFocus.closest('[hidden]') && !returnFocus.disabled) {
+      returnFocus.focus({ preventScroll: true });
+    } else {
+      (query.value && !search.hidden ? query : byId('add')).focus({ preventScroll: true });
+    }
   });
   dialog.addEventListener('cancel', (event) => {
     if (!rewardBack || !event.cancelable) return;
@@ -872,6 +959,98 @@
     try { download.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
   }
 
+  function cloudSection() {
+    const section = el('section', 'backup-block cloud-sync');
+    const heading = el('h3', '', 'Cloud Sync (GitHub Gist)');
+    const liveStatus = el('p', 'cloud-status');
+    liveStatus.setAttribute('role', 'status');
+    const form = el('form', 'cloud-form');
+    const tokenLabel = el('label', 'field', 'GitHub token');
+    const token = el('input');
+    token.type = 'password';
+    token.required = true;
+    token.autocomplete = 'off';
+    token.spellcheck = false;
+    tokenLabel.append(token);
+    const gistLabel = el('label', 'field', 'Gist ID or URL (optional)');
+    const gist = el('input');
+    gist.autocomplete = 'off';
+    gist.spellcheck = false;
+    gist.setAttribute('autocapitalize', 'off');
+    gistLabel.append(gist);
+    const connect = el('button', 'primary', 'Create Private Gist & Connect');
+    connect.type = 'submit';
+    gist.addEventListener('input', () => {
+      connect.textContent = gist.value.trim() ? 'Connect & Sync' : 'Create Private Gist & Connect';
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const value = token.value;
+      token.value = '';
+      void cloud.connect(value, gist.value).then(() => {
+        if (dialog.open && form.isConnected && !form.hidden) token.value = value;
+      });
+    });
+    form.append(el('p', 'view-detail', 'Use a token with Gists Read & Write. Leave the ID blank on your first device.'),
+      tokenLabel, gistLabel, connect);
+
+    const connected = el('div', 'cloud-connected');
+    const idLabel = el('label', 'field', 'Connected Gist ID');
+    const id = el('input');
+    id.readOnly = true;
+    idLabel.append(id);
+    const autoLabel = el('label', 'cloud-auto', 'Auto-sync on changes');
+    const auto = el('input');
+    auto.type = 'checkbox';
+    autoLabel.prepend(auto);
+    auto.addEventListener('change', () => run(async () => {
+      try { await cloud.setAuto(auto.checked); } finally { update(); }
+    }));
+    const actions = el('div', 'choice-row');
+    const copy = button('Copy Gist ID', async () => {
+      try {
+        await navigator.clipboard.writeText(id.value);
+        feedback(dialogStatus, 'Gist ID copied.');
+      } catch {
+        id.focus();
+        id.select();
+        feedback(dialogStatus, 'The Gist ID is selected. Copy it to connect another device.');
+      }
+    });
+    const sync = button('Sync Now', () => cloud.sync());
+    const disconnect = button('Disconnect', () => cloud.disconnect());
+    actions.append(copy, sync, disconnect);
+    connected.append(idLabel, autoLabel, actions);
+
+    const conflict = el('div', 'cloud-conflict');
+    const keep = button('Keep Cloud Data', () => cloud.sync('pull'));
+    const overwrite = button('Overwrite Cloud with This Device', () => cloud.sync('push'), 'danger');
+    const choices = el('div', 'choice-row');
+    choices.append(keep, overwrite);
+    conflict.append(el('p', '', 'Both copies contain changes. Export a full backup to preserve this device’s copy before replacing it.'), choices);
+    section.append(heading, liveStatus, form, connected, conflict);
+
+    function update() {
+      const { busy, message, gistId, auto: enabled, conflict: needsChoice, pending, lastSyncedAt } = cloud.status();
+      const active = document.activeElement;
+      form.hidden = Boolean(gistId);
+      connected.hidden = !gistId;
+      id.value = gistId ?? '';
+      auto.checked = Boolean(enabled);
+      conflict.hidden = !needsChoice;
+      for (const control of [connect, sync, disconnect, keep, overwrite]) control.disabled = busy;
+      const details = busy ? 'Syncing...' : needsChoice ? 'Conflict detected' + (message ? ' · ' + message : '')
+        : message || (!gistId ? 'Not connected' : pending ? 'Local changes pending'
+          : lastSyncedAt ? 'Synced · ' + new Date(lastSyncedAt).toLocaleString() : 'Ready to sync');
+      if (details !== liveStatus.textContent) feedback(liveStatus, details, !busy && Boolean(message || needsChoice));
+      if (form.hidden && form.contains(active)) id.focus({ preventScroll: true });
+      if (connected.hidden && connected.contains(active)) token.focus({ preventScroll: true });
+      if (conflict.hidden && conflict.contains(active)) sync.focus({ preventScroll: true });
+    }
+
+    return { section, update, clear: () => { token.value = ''; } };
+  }
+
   function backup(trigger) {
     const view = el('div');
     const latest = el('p', 'view-detail backup-latest');
@@ -976,8 +1155,12 @@
     fullExport.disabled ||= state.extraInvalid;
     reset.hidden = state.coreInvalid || state.extraInvalid;
     showLastBackup();
-    view.append(latest, compatible, full, reset);
+    const cloudView = cloudSection();
+    view.append(latest, compatible, full, cloudView.section, reset);
     openDialog('Sync / Backup', view, { trigger, focus: state.coreInvalid ? importJson : copy });
+    refreshCloud = cloudView.update;
+    clearCloudToken = cloudView.clear;
+    refreshCloud();
     if (state.coreInvalid) feedback(dialogStatus, 'Restore a backup to replace the unreadable local save.', true);
   }
 
@@ -1005,10 +1188,11 @@
       save: Hunter.starterSkills.reduce((next, name) => Hunter.addSkill(next, newSkillId(), name), save), extra,
     }));
     const firstLog = grid.hasAttribute('data-ultra') ? '[data-action="custom"]' : '[data-minutes]';
-    grid.querySelector(firstLog).focus({ preventScroll: true });
+    (grid.querySelector('.skill-slot:not([hidden]) ' + firstLog) ?? query).focus({ preventScroll: true });
   }));
 
   window.addEventListener('storage', ({ key }) => {
+    if (key === null || key === HunterGist.key) refreshCloud?.();
     if (![null, Store.coreKey, Store.extraKey].includes(key)) return;
     try {
       Store.assertCurrent(storage, state.rawCore, state.rawExtra);
@@ -1017,9 +1201,14 @@
       warn(Store.changed, true);
     }
   });
-  document.addEventListener('visibilitychange', refreshDay);
-  window.addEventListener('focus', refreshDay);
-  window.addEventListener('pageshow', refreshDay);
+  function foreground() {
+    refreshDay();
+    if (!document.hidden) cloud.foreground();
+  }
+  document.addEventListener('visibilitychange', foreground);
+  window.addEventListener('focus', foreground);
+  window.addEventListener('pageshow', foreground);
+  window.addEventListener('online', cloud.online);
   window.addEventListener('pagehide', (event) => {
     if (!event.persisted && emblemUrl) URL.revokeObjectURL(emblemUrl);
   });
@@ -1032,6 +1221,6 @@
 
   warn(state.warning, Boolean(state.warning));
   render();
-  refreshDay();
+  foreground();
   void media.ready().then(syncEmblem).catch(() => {});
 })();

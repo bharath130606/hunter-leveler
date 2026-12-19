@@ -176,12 +176,15 @@ const HunterSystem = ((Hunter, titles) => {
     return JSON.stringify({ format: backupFormat, version: activityVersion, progress: save, activity: extra });
   }
 
-  function readBackup(text) {
+  function readBackup(text, { fullVersion } = {}) {
     let value;
     try {
       value = JSON.parse(text);
     } catch {
       throw new Error('Invalid JSON save.');
+    }
+    if (fullVersion !== undefined && (value?.format !== backupFormat || value.version !== fullVersion)) {
+      throw new Error('Unsupported full backup format.');
     }
     if (value?.format !== backupFormat) return { save: Hunter.validateSave(value), extra: null };
     if (!fields(value, ['format', 'version', 'progress', 'activity']) || ![1, activityVersion].includes(value.version)) {

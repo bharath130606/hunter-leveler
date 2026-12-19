@@ -76,6 +76,13 @@ const Hunter = ((titles) => {
     return skill;
   }
 
+  function filterSkills(skills, query) {
+    const match = query.trim().toLowerCase().normalize('NFC');
+    return match
+      ? skills.filter(({ name }) => name.toLowerCase().normalize('NFC').includes(match))
+      : skills.slice();
+  }
+
   function replaceSkill(save, changed) {
     return { ...save, skills: save.skills.map((skill) => skill.id === changed.id ? changed : skill) };
   }
@@ -187,7 +194,7 @@ const Hunter = ((titles) => {
 
   return {
     XP_PER_LEVEL, OVERALL_XP_PER_LEVEL, ranks, starterSkills, progress, overallMinutes, emptySave, parseMinutes, validId, addSkill,
-    renameSkill, deleteSkill, undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
+    filterSkills, renameSkill, deleteSkill, undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
   };
 })(typeof module === 'undefined' ? HUNTER_TITLES : require('./titles.js'));
 
