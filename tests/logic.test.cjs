@@ -20,14 +20,17 @@ test('zero minutes starts at level 1, E-Rank and the first title', () => {
   });
 });
 
-test('quick-log XP and the first level boundary', () => {
-  for (const [minutes, xp] of [[15, 250n], [30, 500n], [45, 750n], [60, 1000n]]) {
+test('both tracks earn 500 XP per hour and the first skill level takes four hours', () => {
+  for (const [minutes, xp] of [[1, 8n], [15, 125n], [30, 250n], [45, 375n], [60, 500n], [120, 1000n]]) {
     assert.equal(Hunter.progress(minutes).xp, xp);
+    assert.equal(Hunter.progress(minutes, Hunter.OVERALL_XP_PER_LEVEL).xp, xp);
   }
-  assert.equal(Hunter.progress(1).xp, 16n);
-  assert.equal(Hunter.progress(119).level, 1n);
-  assert.equal(Hunter.progress(120).level, 2n);
-  assert.equal(Hunter.progress(120).xpIntoLevel, 0);
+  assert.equal(Hunter.XP_PER_LEVEL, 2000);
+  assert.equal(Hunter.progress(239).level, 1n);
+  assert.equal(Hunter.progress(239).xpIntoLevel, 1991);
+  assert.equal(Hunter.progress(240).xp, 2000n);
+  assert.equal(Hunter.progress(240).level, 2n);
+  assert.equal(Hunter.progress(240).xpIntoLevel, 0);
 });
 
 test('rank thresholds and the preceding minute', () => {
@@ -35,21 +38,30 @@ test('rank thresholds and the preceding minute', () => {
     [0, 'E-Rank'], [1500, 'D-Rank'], [6000, 'C-Rank'], [30000, 'B-Rank'],
     [120000, 'A-Rank'], [300000, 'S-Rank'], [600000, 'National / Monarch'],
   ];
-  ranks.forEach(([minutes, rank], index) => {
-    assert.equal(Hunter.progress(minutes).rank, rank);
-    if (index > 0) assert.equal(Hunter.progress(minutes - 1).rank, ranks[index - 1][1]);
-  });
+  for (const xpPerLevel of [Hunter.XP_PER_LEVEL, Hunter.OVERALL_XP_PER_LEVEL]) {
+    ranks.forEach(([minutes, rank], index) => {
+      assert.equal(Hunter.progress(minutes, xpPerLevel).rank, rank);
+      if (index > 0) assert.equal(Hunter.progress(minutes - 1, xpPerLevel).rank, ranks[index - 1][1]);
+    });
+  }
 });
 
-test('title boundaries at levels 24, 25, 49, 50, 4974 and 4975', () => {
+test('skill and Overall Hunter titles share exact practice boundaries', () => {
   const boundaries = [
-    [24, 'Unawakened'], [25, 'First Awakening'], [49, 'First Awakening'],
-    [50, 'Ember Seeker'], [4974, 'Absolute Monarch'], [4975, 'Eternal Monarch'],
+    [0, 'Unawakened'], [2999, 'Unawakened'], [3000, 'First Awakening'],
+    [5999, 'First Awakening'], [6000, 'Ember Seeker'], [8999, 'Ember Seeker'],
+    [9000, 'Gate Initiate'], [596999, 'Absolute Monarch'], [597000, 'Eternal Monarch'],
   ];
-  for (const [level, title] of boundaries) {
-    const result = Hunter.progress((level - 1) * 120);
-    assert.equal(result.level, BigInt(level));
-    assert.equal(result.title, title);
+  for (const [minutes, title] of boundaries) {
+    assert.equal(Hunter.progress(minutes).title, title);
+    assert.equal(Hunter.progress(minutes, Hunter.OVERALL_XP_PER_LEVEL).title, title);
+  }
+  for (const [index, title] of titles.entries()) {
+    const minutes = BigInt(index) * 3000n;
+    assert.equal(Hunter.progress(minutes).title, title);
+    assert.equal(Hunter.progress(minutes, Hunter.OVERALL_XP_PER_LEVEL).title, title);
+    assert.deepEqual(System.titleAt(index), { kind: 'title', title, minutes });
+    if (index > 0) assert.equal(System.roadmap(minutes - 1n).titleIndex, index - 1);
   }
 });
 
@@ -60,33 +72,37 @@ test('the approved 200 titles are unique and in their exact order', () => {
   assert.equal(fingerprint, '5914e54d11a0d5a60c2fbae4cc27ef2935f229d450b351110ad8300f91ca1272');
 });
 
-test('9,948 hours unlocks the final title and 10,000 hours reaches the top rank', () => {
-  const finalTitle = Hunter.progress(9948 * 60);
-  assert.equal(finalTitle.level, 4975n);
-  assert.equal(finalTitle.title, 'Eternal Monarch');
-  assert.deepEqual(Hunter.progress(10000 * 60), {
-    xp: 10000000n, level: 5001n, xpIntoLevel: 0, rank: 'National / Monarch', title: 'Eternal Monarch',
+test('10,000 hours reaches skill level 2,501 and Overall Hunter level 501', () => {
+  const expected = { xp: 5000000n, xpIntoLevel: 0, rank: 'National / Monarch', title: 'Eternal Monarch' };
+  assert.deepEqual(Hunter.progress(600000), { ...expected, level: 2501n });
+  const save = Hunter.addSkill(withSkill(), 'two', 'DSA');
+  save.skills[0].totalMinutes = 400000;
+  save.skills[1].totalMinutes = 200000;
+  assert.deepEqual(Hunter.progress(Hunter.overallMinutes(save), Hunter.OVERALL_XP_PER_LEVEL), {
+    ...expected, level: 501n,
   });
 });
 
 test('level growth continues beyond 10,000 hours with the final rank and title', () => {
-  const later = Hunter.progress(25000 * 60);
-  assert.equal(later.level, 12501n);
-  assert.equal(later.rank, 'National / Monarch');
-  assert.equal(later.title, 'Eternal Monarch');
+  for (const [xpPerLevel, level] of [[Hunter.XP_PER_LEVEL, 6251n], [Hunter.OVERALL_XP_PER_LEVEL, 1251n]]) {
+    const later = Hunter.progress(25000 * 60, xpPerLevel);
+    assert.equal(later.level, level);
+    assert.equal(later.rank, 'National / Monarch');
+    assert.equal(later.title, 'Eternal Monarch');
+  }
 });
 
 test('Overall Hunter sums exact skill minutes before deriving progress', () => {
   let save = Hunter.addSkill(withSkill(), 'two', 'DSA');
-  save = Hunter.logMinutes(save, 'one', 1).save;
-  save = Hunter.logMinutes(save, 'two', 2).save;
+  save = Hunter.logMinutes(save, 'one', 2).save;
+  save = Hunter.logMinutes(save, 'two', 1).save;
   assert.equal(Hunter.overallMinutes(save), 3n);
-  assert.equal(Hunter.progress(Hunter.overallMinutes(save)).xp, 50n);
+  assert.equal(Hunter.progress(Hunter.overallMinutes(save), Hunter.OVERALL_XP_PER_LEVEL).xp, 25n);
 
   save.skills.forEach((skill) => { skill.totalMinutes = Number.MAX_SAFE_INTEGER; });
   const sum = Hunter.overallMinutes(save);
   assert.equal(sum, 18014398509481982n);
-  assert.equal(Hunter.progress(sum).xp, sum * 50n / 3n);
+  assert.equal(Hunter.progress(sum, Hunter.OVERALL_XP_PER_LEVEL).xp, sum * 25n / 3n);
   assert.throws(() => Hunter.logMinutes(save, 'one', 1), /stored exactly/);
 });
 
@@ -112,12 +128,12 @@ test('a single log collects simultaneous skill and overall level, rank and title
   assert.deepEqual(result.upgrades, []);
   const cases = [
     [599999, [
-      ['skill', 'level', 5000n, 5001n], ['skill', 'rank', 'S-Rank', 'National / Monarch'],
-      ['overall', 'level', 1000n, 1001n], ['overall', 'rank', 'S-Rank', 'National / Monarch'],
+      ['skill', 'level', 2500n, 2501n], ['skill', 'rank', 'S-Rank', 'National / Monarch'],
+      ['overall', 'level', 500n, 501n], ['overall', 'rank', 'S-Rank', 'National / Monarch'],
     ]],
-    [2879, [
-      ['skill', 'level', 24n, 25n], ['skill', 'title', 'Unawakened', 'First Awakening'],
-      ['overall', 'title', 'Unawakened', 'First Awakening'],
+    [5999, [
+      ['skill', 'level', 25n, 26n], ['skill', 'rank', 'D-Rank', 'C-Rank'], ['skill', 'title', 'First Awakening', 'Ember Seeker'],
+      ['overall', 'level', 5n, 6n], ['overall', 'rank', 'D-Rank', 'C-Rank'], ['overall', 'title', 'First Awakening', 'Ember Seeker'],
     ]],
   ];
   for (const [before, changes] of cases) {
@@ -130,8 +146,8 @@ test('a single log collects simultaneous skill and overall level, rank and title
 
 test('an upgrade can affect Overall Hunter alone', () => {
   const save = Hunter.addSkill(withSkill(), 'two', 'DSA');
-  save.skills[0].totalMinutes = 300;
-  save.skills[1].totalMinutes = 299;
+  save.skills[0].totalMinutes = 600;
+  save.skills[1].totalMinutes = 599;
   assert.deepEqual(Hunter.logMinutes(save, 'two', 1).upgrades, [
     { kind: 'level', target: 'overall', from: 1n, to: 2n },
   ]);
@@ -139,19 +155,19 @@ test('an upgrade can affect Overall Hunter alone', () => {
 
 test('Overall Hunter rolls over at 10,000 earned XP while skills roll over at 2,000', () => {
   assert.equal(Hunter.OVERALL_XP_PER_LEVEL, 10000);
-  const before = Hunter.progress(599n, Hunter.OVERALL_XP_PER_LEVEL);
-  assert.equal(before.xpIntoLevel, 9983);
+  const thirteenHours = Hunter.progress(780n, Hunter.OVERALL_XP_PER_LEVEL);
+  assert.equal(thirteenHours.xp, 6500n);
+  assert.equal(thirteenHours.level, 1n);
+  assert.equal(thirteenHours.xpIntoLevel, 6500);
+  const before = Hunter.progress(1199n, Hunter.OVERALL_XP_PER_LEVEL);
+  assert.equal(before.xpIntoLevel, 9991);
   assert.equal(before.level, 1n);
-  const after = Hunter.progress(600n, Hunter.OVERALL_XP_PER_LEVEL);
+  const after = Hunter.progress(1200n, Hunter.OVERALL_XP_PER_LEVEL);
   assert.equal(after.level, 2n);
   assert.equal(after.xpIntoLevel, 0);
   assert.equal(after.xp, 10000n);
-  assert.equal(Hunter.progress(600n).level, 6n);
-  assert.equal(Hunter.progress(600n).xp, after.xp);
-  const overallTitle = Hunter.progress(2880n, Hunter.OVERALL_XP_PER_LEVEL);
-  assert.equal(overallTitle.level, 5n);
-  assert.equal(overallTitle.title, 'First Awakening');
-  assert.equal(Hunter.progress(1500n, Hunter.OVERALL_XP_PER_LEVEL).rank, 'D-Rank');
+  assert.equal(Hunter.progress(1200n).level, 6n);
+  assert.equal(Hunter.progress(1200n).xp, after.xp);
 });
 
 test('custom minutes accept whole numbers from 1 to 120 only', () => {
@@ -258,8 +274,8 @@ test('BigInt progression uses the exact minute flooring beyond the maximum store
   for (let offset = 0n; offset < 7n; offset++) {
     const total = veryLarge + offset;
     const result = Hunter.progress(total);
-    assert.equal(result.xp, total * 1000n / 60n);
-    assert.equal(result.level, total / 120n + 1n);
+    assert.equal(result.xp, total * 500n / 60n);
+    assert.equal(result.level, total / 240n + 1n);
     assert.equal(result.xpIntoLevel, Number(result.xp % 2000n));
     assert.equal(result.title, 'Eternal Monarch');
     assert.equal(result.rank, 'National / Monarch');
@@ -334,11 +350,11 @@ test('daily completion follows genuine logs across skills and adds only practice
   assert.equal(first.reward.events.some(({ kind }) => kind === 'daily'), false);
   const second = System.log(first.save, first.extra, 'two', 45, firstDay);
   assert.equal(second.reward.kind, 'daily');
-  assert.equal(second.xpDelta, 750n);
+  assert.equal(second.xpDelta, 375n);
   assert.deepEqual(second.reward.events.find(({ kind }) => kind === 'daily'),
     { kind: 'daily', target: 'daily', from: 75n, to: 120n, goal: 120n });
   assert.equal(Hunter.overallMinutes(second.save), 120n);
-  assert.equal(Hunter.progress(Hunter.overallMinutes(second.save)).xp, 2000n);
+  assert.equal(Hunter.progress(Hunter.overallMinutes(second.save), Hunter.OVERALL_XP_PER_LEVEL).xp, 1000n);
 });
 
 test('once celebrated, a date cannot pay out another daily reward after undo, relog or a goal change', () => {
@@ -453,7 +469,7 @@ test('each milestone fires at its exact crossing and one coordinated reward grou
 test('rank dominates simultaneous level, milestone, and daily rewards, including Monarch', () => {
   const save = withSkill();
   const extra = System.withPreferences(System.newExtra(), { dailyTarget: 1 });
-  save.skills[0].totalMinutes = 1499;
+  save.skills[0].totalMinutes = 1439;
   const rank = System.log(save, extra, 'one', 61, firstDay);
   assert.equal(rank.reward.kind, 'rank');
   assert.equal(rank.reward.effect, 'rank');
@@ -465,34 +481,49 @@ test('rank dominates simultaneous level, milestone, and daily rewards, including
   assert.deepEqual(monarch.reward.events.filter(({ kind }) => kind === 'rank').map(({ target }) => target), ['skill', 'overall']);
 });
 
-test('title changes take the dominant treatment at their level boundary', () => {
+test('title rewards fire for both tracks when a log crosses the practice threshold', () => {
   const save = withSkill();
-  save.skills[0].totalMinutes = 2879;
-  const result = System.log(save, System.newExtra(), 'one', 1, firstDay);
+  save.skills[0].totalMinutes = 2998;
+  const before = System.log(save, System.newExtra(), 'one', 1, firstDay);
+  assert.equal(before.reward, null);
+  const result = System.log(before.save, before.extra, 'one', 1, firstDay);
   assert.equal(result.reward.kind, 'title');
-  assert.deepEqual(result.reward.events.filter(({ kind }) => kind === 'title').map(({ from, to }) => [from, to]),
-    [['Unawakened', 'First Awakening'], ['Unawakened', 'First Awakening']]);
+  assert.equal(result.reward.events.some(({ kind }) => kind === 'level'), false);
+  assert.deepEqual(result.reward.events.filter(({ kind }) => kind === 'title'), ['skill', 'overall'].map((target) =>
+    ({ kind: 'title', target, from: 'Unawakened', to: 'First Awakening' })));
 });
 
 test('nearest awakening and roadmap use exact title, rank and milestone distances', () => {
   assert.deepEqual(System.nextAwakening(0), { kind: 'milestone', hours: 1, minutes: 60n, remaining: 60n });
   assert.deepEqual(System.nextAwakening(1499), { kind: 'rank', rank: 'D-Rank', minutes: 1500n, remaining: 1n });
-  assert.deepEqual(System.nextAwakening(2877), { kind: 'title', title: 'First Awakening', level: 25, minutes: 2880n, remaining: 3n });
+  assert.deepEqual(System.nextAwakening(2877), { kind: 'title', title: 'First Awakening', minutes: 3000n, remaining: 123n });
+  assert.equal(System.nextAwakening(2999).remaining, 1n);
+  assert.deepEqual(System.nextAwakening(596999), { kind: 'title', title: 'Eternal Monarch', minutes: 597000n, remaining: 1n });
   assert.equal(System.nextAwakening(599999).rank, 'National / Monarch');
   assert.equal(System.nextAwakening(600000), null);
   assert.equal(System.nextAwakening(998877665544332211n), null);
-  assert.deepEqual(System.titleAt(0), { kind: 'title', title: 'Unawakened', level: 1, minutes: 0n });
-  assert.equal(System.titleAt(199).minutes, 9948n * 60n);
-  assert.equal(System.roadmap(60).nextRank.minutes - 60n, 1440n);
-  assert.equal(System.roadmap(9948 * 60).nextTitle, null);
-  assert.equal(System.roadmap(10000 * 60).nextRank, null);
+  assert.equal(System.roadmap(60n).nextRank.minutes - 60n, 1440n);
+  for (const [minutes, index, remaining] of [
+    [0n, 0, 3000n], [2877n, 0, 123n], [2999n, 0, 1n], [3000n, 1, 3000n],
+    [5999n, 1, 1n], [6000n, 2, 3000n], [596999n, 198, 1n],
+  ]) {
+    const roadmap = System.roadmap(minutes);
+    assert.equal(roadmap.titleIndex, index);
+    assert.deepEqual(roadmap.nextTitle, System.titleAt(index + 1));
+    assert.equal(roadmap.nextTitle.minutes - minutes, remaining);
+  }
+  assert.equal(System.roadmap(597000).nextTitle, null);
+  assert.equal(System.roadmap(600000).nextRank, null);
 });
 
-test('floating XP uses the difference of the two cumulative floors', () => {
+test('floating XP uses the difference of the two cumulative floors for quick logs and custom durations', () => {
   const first = System.log(withSkill(), System.newExtra(), 'one', 1, firstDay);
   const second = System.log(first.save, first.extra, 'one', 1, firstDay);
-  assert.equal(first.xpDelta, 16n);
-  assert.equal(second.xpDelta, 17n);
+  const third = System.log(second.save, second.extra, 'one', 1, firstDay);
+  assert.deepEqual([first.xpDelta, second.xpDelta, third.xpDelta], [8n, 8n, 9n]);
+  for (const [minutes, xp] of [[15, 125n], [30, 250n], [60, 500n]]) {
+    assert.equal(System.log(second.save, second.extra, 'one', minutes, firstDay).xpDelta, xp);
+  }
 });
 
 test('FX previews yield display-only samples and leave core progress and extension bytes untouched', () => {
@@ -777,13 +808,13 @@ test('quick-log presets validate, preserve order and log through normal XP and U
   }
   const ordinary = System.log(withSkill(), extra, 'one', extra.preferences.presets[0], firstDay);
   assert.equal(ordinary.minutes, 15);
-  assert.equal(ordinary.xpDelta, 250n);
+  assert.equal(ordinary.xpDelta, 125n);
   const prefs = System.withPreferences(ordinary.extra, { presets: System.parsePresets(['120', '20', '45']) });
   assert.deepEqual(prefs.preferences.presets, [120, 20, 45]);
   const log = System.log(ordinary.save, prefs, 'one', prefs.preferences.presets[2], firstDay);
   const custom = System.log(log.save, log.extra, 'one', '7', firstDay);
   assert.equal(custom.minutes, 7);
-  assert.equal(custom.xpDelta, 116n);
+  assert.equal(custom.xpDelta, 58n);
   assert.equal(System.skillDayMinutes(custom.extra, firstDay, 'one'), 67n);
   assert.equal(System.skillDayMinutes(System.undo(custom.save, custom.extra, 'one').extra, firstDay, 'one'), 60n);
   assert.equal(System.withPreferences(custom.extra, { presets: System.defaultPresets }).preferences.presets[2], 60);
@@ -953,6 +984,45 @@ function gistReply(snapshot, version = 'revision-1', id = 'abcdef123456') {
     files: { [Gist.filename]: { content: System.exportBackup(snapshot.save, snapshot.extra), truncated: false } },
   };
 }
+
+test('existing local storage, Save Codes, Full v2 backups and Gists recalculate from the same saved minutes', () => {
+  const extra = {
+    ...System.newExtra(),
+    days: { [firstDay]: { minutes: '119', celebrated: false } },
+    undo: { 'legacy-01': { date: firstDay, minutes: 119 } },
+    practice: { [firstDay]: { skills: { 'legacy-01': '119' }, target: 120 } },
+  };
+  const save = JSON.parse(legacyJson);
+  const backup = JSON.stringify({ format: 'hunter-system-full', version: 2, progress: save, activity: extra });
+  const disk = memoryStorage();
+  const rawExtra = JSON.stringify({ version: 2, current: { basis: legacyJson, extra } });
+  disk.setItem(Store.extraKey, rawExtra);
+
+  const local = Store.read(disk);
+  const full = System.readBackup(backup);
+  const gist = Gist.readRemote({
+    public: false, history: [{ version: 'existing' }],
+    files: { [Gist.filename]: { content: backup, truncated: false } },
+  });
+  assert.equal(local.warning, '');
+  assert.deepEqual(local.extra, extra);
+  assert.deepEqual(full.extra, extra);
+  assert.deepEqual(gist.extra, extra);
+  for (const restored of [local, { save: Hunter.decodeSave(legacyCode), extra: System.newExtra() }, full, gist]) {
+    assert.deepEqual(restored.save, save);
+    assert.deepEqual(Hunter.progress(restored.save.skills[0].totalMinutes), {
+      xp: 23991n, level: 12n, xpIntoLevel: 1991, rank: 'D-Rank', title: 'Unawakened',
+    });
+    assert.deepEqual(Hunter.progress(Hunter.overallMinutes(restored.save), Hunter.OVERALL_XP_PER_LEVEL), {
+      xp: 24491n, level: 3n, xpIntoLevel: 4491, rank: 'D-Rank', title: 'Unawakened',
+    });
+    assert.deepEqual(System.log(restored.save, restored.extra, 'legacy-01', 1, nextDay).reward.events, [
+      { kind: 'level', target: 'skill', from: 12n, to: 13n },
+    ]);
+  }
+  assert.equal(disk.getItem(Store.coreKey), legacyJson);
+  assert.equal(disk.getItem(Store.extraKey), rawExtra);
+});
 
 test('Gist ID normalization accepts raw IDs and GitHub Gist URLs only', () => {
   assert.equal(Gist.normalizeId('  ABC123  '), 'abc123');

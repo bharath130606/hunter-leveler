@@ -4,6 +4,8 @@ const Hunter = ((titles) => {
   const VERSION = 1;
   const XP_PER_LEVEL = 2000;
   const OVERALL_XP_PER_LEVEL = 10000;
+  const MINUTES_PER_TITLE = 3000n;
+  const lastTitleIndex = BigInt(titles.length - 1);
   const ranks = Object.freeze([
     [0n, 'E-Rank'],
     [1500n, 'D-Rank'],
@@ -17,15 +19,18 @@ const Hunter = ((titles) => {
     'DSA', 'Aptitude', 'Communication', 'Typing', 'Science', 'Reasoning', 'Fullstack', 'AI', 'Vibe Coding',
   ]);
 
+  function titleIndex(totalMinutes) {
+    const index = BigInt(totalMinutes) / MINUTES_PER_TITLE;
+    return Number(index < lastTitleIndex ? index : lastTitleIndex);
+  }
+
   function progress(totalMinutes, xpPerLevel = XP_PER_LEVEL) {
     const minutes = BigInt(totalMinutes);
-    const xp = minutes * 1000n / 60n;
-    const level = xp / BigInt(xpPerLevel) + 1n;
-    // Title unlocks follow the original practice thresholds for both progress tracks.
-    const titleLevel = xp / BigInt(XP_PER_LEVEL) + 1n;
-    const titleIndex = Math.min(titles.length - 1, Number(titleLevel / 25n));
+    const xp = minutes * 500n / 60n;
+    const levelCost = BigInt(xpPerLevel);
+    const level = xp / levelCost + 1n;
     const [, rank] = ranks.findLast(([threshold]) => minutes >= threshold);
-    return { xp, level, xpIntoLevel: Number(xp % BigInt(xpPerLevel)), rank, title: titles[titleIndex] };
+    return { xp, level, xpIntoLevel: Number(xp % levelCost), rank, title: titles[titleIndex(minutes)] };
   }
 
   function overallMinutes(save) {
@@ -193,8 +198,9 @@ const Hunter = ((titles) => {
   }
 
   return {
-    XP_PER_LEVEL, OVERALL_XP_PER_LEVEL, ranks, starterSkills, progress, overallMinutes, emptySave, parseMinutes, validId, addSkill,
-    filterSkills, renameSkill, deleteSkill, undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
+    XP_PER_LEVEL, OVERALL_XP_PER_LEVEL, MINUTES_PER_TITLE, ranks, starterSkills, progress, titleIndex,
+    overallMinutes, emptySave, parseMinutes, validId, addSkill, filterSkills, renameSkill, deleteSkill,
+    undoLog, logMinutes, validateSave, exportJson, importJson, encodeSave, decodeSave,
   };
 })(typeof module === 'undefined' ? HUNTER_TITLES : require('./titles.js'));
 

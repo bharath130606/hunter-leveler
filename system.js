@@ -296,14 +296,12 @@ const HunterSystem = ((Hunter, titles) => {
   }
 
   function titleAt(index) {
-    const level = index === 0 ? 1 : index * 25;
-    return { kind: 'title', title: titles[index], level, minutes: BigInt(level - 1) * 120n };
+    return { kind: 'title', title: titles[index], minutes: BigInt(index) * Hunter.MINUTES_PER_TITLE };
   }
 
   function roadmap(total) {
     const minutes = BigInt(total);
-    const level = Hunter.progress(minutes).level;
-    const titleIndex = Math.min(titles.length - 1, Number(level / 25n));
+    const titleIndex = Hunter.titleIndex(minutes);
     const rankIndex = Hunter.ranks.findLastIndex(([threshold]) => threshold <= minutes);
     const upcomingRank = Hunter.ranks[rankIndex + 1];
     const nextTitle = titleIndex + 1 < titles.length ? titleAt(titleIndex + 1) : null;

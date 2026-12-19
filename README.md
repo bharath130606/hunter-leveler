@@ -2,7 +2,9 @@
 
 A browser-based practice tracker with exact XP, levels, ranks, and 200 titles. Progress continues past 10,000 hours.
 
-Overall Hunter levels take 10,000 XP. Individual skill levels take 2,000 XP. Both earn XP at the same rate, with rank and title unlocks tied to their original practice thresholds.
+Individual skills and Overall Hunter both earn 500 XP per hour. Each skill level takes 2,000 XP (4 hours), and each Overall Hunter level takes 10,000 XP (20 hours) across all skills.
+
+Ranks and titles unlock based on practice time. Both progression tracks start with **Unawakened** at 0 minutes and unlock a new title every 50 hours through **Eternal Monarch**, the 200th title, at 9,950 hours. Title unlocks are independent of level and XP.
 
 ## Use the dashboard
 
